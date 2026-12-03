@@ -17,14 +17,14 @@ type Station struct {
 	TemporaryClosure          bool   `json:"temporary_closure"`
 	// PermanentClosure is null in the feed for most stations; null reads as false.
 	PermanentClosure bool `json:"permanent_closure"`
-	// PermanentClosureDate        *string      `json:"permanent_closure_date"`
-	// IsMotorwayServiceStation    bool         `json:"is_motorway_service_station"`
-	// IsSupermarketServiceStation bool         `json:"is_supermarket_service_station"`
-	Location Location `json:"location"`
-	// Amenities                   []string     `json:"amenities"`
-	// OpeningTimes                OpeningTimes `json:"opening_times"`
-	FuelTypes []string `json:"fuel_types"`
-	Distance  float64  `json:"distance,omitempty"` // Distance in miles from a given location, calculated on the fly
+	// PermanentClosureDate is not read: trading stations carry dates such as 2008-01-01.
+	IsMotorwayServiceStation    bool         `json:"is_motorway_service_station"`
+	IsSupermarketServiceStation bool         `json:"is_supermarket_service_station"`
+	Location                    Location     `json:"location"`
+	Amenities                   Amenities    `json:"amenities"`
+	OpeningTimes                OpeningTimes `json:"opening_times"`
+	FuelTypes                   []string     `json:"fuel_types"`
+	Distance                    float64      `json:"distance,omitempty"` // Distance in miles from a given location, calculated on the fly
 }
 
 // isClosed reports whether the feed marks the station as closed, for now or

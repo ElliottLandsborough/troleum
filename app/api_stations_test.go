@@ -539,6 +539,32 @@ func TestStationsAPIHandlerOmitsClosedStations(t *testing.T) {
 	}
 }
 
+func TestStationsAPIHandlerExcludeMotorwayParameter(t *testing.T) {
+	resetGlobalMemoryStateForTest()
+	t.Cleanup(resetGlobalMemoryStateForTest)
+	mergeStations([]Station{{NodeID: "town"}, {NodeID: "motorway", IsMotorwayServiceStation: true}})
+
+	for query, want := range map[string]int{"": 2, "exclude_motorway=false": 2, "exclude_motorway=0": 2, "exclude_motorway=true": 1, "exclude_motorway=1": 1, "exclude_motorway=yes": -1} {
+		w := httptest.NewRecorder()
+		stationsAPIHandler(w, httptest.NewRequest(http.MethodGet, "/api/stations?"+query, nil))
+		if want < 0 {
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("%q: expected 400, got %d", query, w.Code)
+			}
+			continue
+		}
+		var resp struct {
+			Data []BrowserStation `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("%q: decode: %v", query, err)
+		}
+		if len(resp.Data) != want {
+			t.Fatalf("%q: expected %d stations, got %d", query, want, len(resp.Data))
+		}
+	}
+}
+
 // Query values must not reach the log before they are validated: a newline
 // in one would let a request forge log lines.
 func TestStationsAPIHandlerDoesNotLogUnvalidatedInput(t *testing.T) {

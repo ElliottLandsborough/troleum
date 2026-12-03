@@ -124,13 +124,21 @@ func TestCollectMemoryStatsClosedAndUnpricedStations(t *testing.T) {
 		{NodeID: "closed-unpriced", TemporaryClosure: true},
 		{NodeID: "closed-priced", PermanentClosure: true},
 	})
+	now := time.Now()
 	mergePriceStations([]PriceStation{
-		{NodeID: "priced", FuelPrices: []FuelPrice{{FuelType: "E10", Price: 145.9}}},
+		{NodeID: "priced", FuelPrices: []FuelPrice{
+			{FuelType: "E10", Price: 145.9, PriceLastUpdated: FeedTime(now.Add(-31 * 24 * time.Hour).Unix())},
+			{FuelType: "E5", Price: 155.9, PriceLastUpdated: FeedTime(now.Add(-29 * 24 * time.Hour).Unix())},
+			{FuelType: "B7_STANDARD", Price: 165.9}, // no update time: not counted as stale
+		}},
 		{NodeID: "empty-prices"},
 		{NodeID: "closed-priced", FuelPrices: []FuelPrice{{FuelType: "E10", Price: 145.9}}},
 	})
 
-	stats := collectMemoryStats(time.Now())
+	stats := collectMemoryStats(now)
+	if stats.StalePriceEntriesCount != 1 {
+		t.Errorf("expected 1 stale price, got %d", stats.StalePriceEntriesCount)
+	}
 	if stats.ClosedStationsCount != 2 {
 		t.Errorf("expected 2 closed stations, got %d", stats.ClosedStationsCount)
 	}

@@ -2,6 +2,9 @@ let map;
 let latestPins = null;
 let markersById = new Map();
 let infoWindowsById = new Map();
+// Station ID -> the HTML its info window was last given, so an open window is
+// only redrawn (closing anything expanded in it) when its content changed.
+let infoContentById = new Map();
 let stationSnapshotsById = new Map();
 let debounceTimer = null;
 let abortController = null;
@@ -69,6 +72,36 @@ const GEOLOCATION_WATCH_OPTIONS = {
 };
 const INFO_PANEL_STORAGE_KEY = 'troleum_info_panel_open';
 const SORT_OPTION_STORAGE_KEY = 'troleum_sort_option';
+const EXCLUDE_MOTORWAY_STORAGE_KEY = 'troleum_exclude_motorway';
+// A price the station has not updated for this many days is flagged as
+// possibly out of date (the server's stale_price_entries_count uses the same).
+const STALE_PRICE_DAYS = 30;
+const MS_PER_MINUTE = 60 * 1000;
+const AMENITY_LABELS = {
+    adblue_pumps: 'AdBlue pumps',
+    adblue_packaged: 'AdBlue (packaged)',
+    lpg_pumps: 'LPG',
+    car_wash: 'Car wash',
+    customer_toilets: 'Toilets',
+    water_filling: 'Water',
+};
+// Opening hours from the server are Monday first.
+const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const LONDON_WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+// Station hours are UK local time, whatever the visitor's time zone.
+const londonClockFormat = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/London',
+    weekday: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+});
+const londonDateTimeFormat = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/London',
+    dateStyle: 'medium',
+    timeStyle: 'short',
+});
+const relativeTimeFormat = new Intl.RelativeTimeFormat('en-GB', { numeric: 'auto' });
 const INFO_PANEL_MOBILE_BREAKPOINT = 900;
 const SHOULD_LOG_TO_CONSOLE = window.location.hostname === '127.0.0.1';
 let isInfoPanelOpen = true;
@@ -1074,6 +1107,212 @@ function getDistanceHtml(distance, isDistanceSelected) {
     return `<span class="title">📏 Distance: </span>${safeValueText}`;
 }
 
+// ---------------------------------------------------------------------------
+// Station details: price age, opening hours, facilities
+// ---------------------------------------------------------------------------
+
+// getPriceUpdatedInfo describes how long ago a price was updated, or returns
+// null if the time is unknown.
+function getPriceUpdatedInfo(updatedAt, now = Date.now()) {
+    const time = Date.parse(updatedAt);
+    if (!updatedAt || !Number.isFinite(time)) {
+        return null;
+    }
+
+    const minutes = Math.max(0, now - time) / MS_PER_MINUTE;
+    const days = Math.floor(minutes / (24 * 60));
+    let text;
+    if (minutes < 1) {
+        text = 'just now';
+    } else if (minutes < 60) {
+        text = relativeTimeFormat.format(-Math.floor(minutes), 'minute');
+    } else if (minutes < 24 * 60) {
+        text = relativeTimeFormat.format(-Math.floor(minutes / 60), 'hour');
+    } else if (days < 60) {
+        text = relativeTimeFormat.format(-days, 'day');
+    } else {
+        text = relativeTimeFormat.format(-Math.floor(days / 30), 'month');
+    }
+
+    return {
+        text,
+        isStale: days >= STALE_PRICE_DAYS,
+        fullDate: londonDateTimeFormat.format(new Date(time)),
+    };
+}
+
+function getPriceUpdatedCellHtml(updatedAt) {
+    const info = getPriceUpdatedInfo(updatedAt);
+    if (!info) {
+        return '<td class="price-updated"></td>';
+    }
+
+    const staleClass = info.isStale ? ' is-stale' : '';
+    const staleMark = info.isStale
+        ? '<span aria-hidden="true">⚠️ </span>'
+        : '';
+    const staleText = info.isStale
+        ? '<span class="visually-hidden"> (may be out of date)</span>'
+        : '';
+    const title = `Updated ${info.fullDate}${info.isStale ? '. This price may be out of date.' : ''}`;
+    return `<td class="price-updated${staleClass}">${staleMark}<time datetime="${escapeHtml(updatedAt)}" title="${escapeHtml(title)}">${escapeHtml(info.text)}</time>${staleText}</td>`;
+}
+
+function getPricesTableHtml(pin, selectedFuelType) {
+    const sortedPrices = getSortedPrices(pin?.prices);
+    const rows = sortedPrices.length > 0
+        ? sortedPrices.map(p => `<tr><td class="price-label">${getFuelTypeLabelHtml(p.fuel_type, selectedFuelType)}</td><td class="price-value">${getFuelPriceHtml(p.fuel_type, p.price, selectedFuelType)}</td>${getPriceUpdatedCellHtml(p.updated_at)}</tr>`).join('')
+        : '<tr><td colspan="3">No price data available</td></tr>';
+    return `<table class="prices"><thead><tr><th scope="col">Fuel type</th><th scope="col">Price</th><th scope="col">Updated</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+// getLondonNow returns the UK day of the week (0 = Monday) and minutes
+// after midnight, or null if the browser cannot tell.
+function getLondonNow(date = new Date()) {
+    const parts = {};
+    londonClockFormat.formatToParts(date).forEach(part => {
+        parts[part.type] = part.value;
+    });
+    const day = LONDON_WEEKDAYS.indexOf(parts.weekday);
+    const minutes = Number(parts.hour) * 60 + Number(parts.minute);
+    if (day < 0 || !Number.isFinite(minutes)) {
+        return null;
+    }
+    return { day, minutes };
+}
+
+// parseHoursSpec reads one day from the server: "24h", "closed",
+// "HH:MM-HH:MM" (24:00 is midnight; a close before the open time is after
+// midnight), or anything else for unknown (null).
+function parseHoursSpec(spec) {
+    if (spec === '24h') {
+        return { kind: 'all-day' };
+    }
+    if (spec === 'closed') {
+        return { kind: 'closed' };
+    }
+    const match = /^(\d{2}):(\d{2})-(\d{2}):(\d{2})$/.exec(spec || '');
+    if (!match) {
+        return null;
+    }
+    const [openHour, openMinute, closeHour, closeMinute] = match.slice(1).map(Number);
+    return { kind: 'open', open: openHour * 60 + openMinute, close: closeHour * 60 + closeMinute };
+}
+
+function closesAfterMidnight(hours) {
+    return hours?.kind === 'open' && hours.close < hours.open;
+}
+
+// formatClock shows minutes after midnight as "06:30", or "midnight".
+function formatClock(minutes) {
+    if (minutes === 0 || minutes === 24 * 60) {
+        return 'midnight';
+    }
+    const hh = String(Math.floor(minutes / 60)).padStart(2, '0');
+    const mm = String(minutes % 60).padStart(2, '0');
+    return `${hh}:${mm}`;
+}
+
+function formatHoursSpec(spec) {
+    const hours = parseHoursSpec(spec);
+    switch (hours?.kind) {
+    case 'all-day':
+        return 'Open 24 hours';
+    case 'closed':
+        return 'Closed';
+    case 'open':
+        return `${formatClock(hours.open)} to ${formatClock(hours.close)}`;
+    default:
+        return 'Not given';
+    }
+}
+
+// getOpenStatus says whether the station is open now, from its usual hours,
+// or returns null if its hours for now are unknown. Bank holidays are not
+// taken into account.
+function getOpenStatus(openingHours, now = getLondonNow()) {
+    const days = openingHours?.days;
+    if (!now || !Array.isArray(days) || days.length !== 7) {
+        return null;
+    }
+
+    const yesterday = parseHoursSpec(days[(now.day + 6) % 7]);
+    if (closesAfterMidnight(yesterday) && now.minutes < yesterday.close) {
+        return { isOpen: true, text: `Open until ${formatClock(yesterday.close)}` };
+    }
+
+    const today = parseHoursSpec(days[now.day]);
+    switch (today?.kind) {
+    case 'all-day':
+        return { isOpen: true, text: 'Open 24 hours' };
+    case 'closed':
+        return { isOpen: false, text: 'Closed today' };
+    case 'open':
+        if (now.minutes < today.open) {
+            return { isOpen: false, text: `Closed, opens at ${formatClock(today.open)}` };
+        }
+        if (closesAfterMidnight(today) || now.minutes < today.close) {
+            return { isOpen: true, text: `Open until ${formatClock(today.close)}` };
+        }
+        return { isOpen: false, text: 'Closed for the day' };
+    default:
+        return null;
+    }
+}
+
+// getStationTagsHtml shows whether the station is open now and what kind of
+// station it is.
+function getStationTagsHtml(pin) {
+    const tags = [];
+    const status = getOpenStatus(pin?.opening_hours);
+    if (status) {
+        tags.push(`<span class="tag ${status.isOpen ? 'tag-open' : 'tag-closed'}">${escapeHtml(status.text)}</span>`);
+    }
+    if (pin?.motorway) {
+        tags.push('<span class="tag">Motorway services</span>');
+    }
+    if (pin?.supermarket) {
+        tags.push('<span class="tag">Supermarket</span>');
+    }
+    return tags.length > 0 ? `<p class="station-tags">${tags.join(' ')}</p>` : '';
+}
+
+function getOpeningHoursHtml(pin) {
+    const hours = pin?.opening_hours;
+    if (!Array.isArray(hours?.days) || hours.days.length !== 7) {
+        return '';
+    }
+
+    const today = getLondonNow()?.day;
+    const rows = DAY_NAMES.map((dayName, i) => {
+        const todayClass = i === today ? ' class="is-today"' : '';
+        return `<tr${todayClass}><th scope="row">${dayName}</th><td>${escapeHtml(formatHoursSpec(hours.days[i]))}</td></tr>`;
+    });
+    if (hours.bank_holiday) {
+        rows.push(`<tr><th scope="row">Bank holidays</th><td>${escapeHtml(formatHoursSpec(hours.bank_holiday))}</td></tr>`);
+    }
+    const note = hours.bank_holiday
+        ? 'As reported by the station.'
+        : 'As reported by the station. Hours may differ on bank holidays.';
+
+    return `
+        <details class="opening-hours">
+            <summary>🕒 Opening hours</summary>
+            <table><tbody>${rows.join('')}</tbody></table>
+            <p class="note">${note}</p>
+        </details>`;
+}
+
+function getAmenitiesHtml(pin) {
+    const labels = (Array.isArray(pin?.amenities) ? pin.amenities : [])
+        .map(code => AMENITY_LABELS[code])
+        .filter(Boolean);
+    if (labels.length === 0) {
+        return '';
+    }
+    return `<p class="amenities">🧰 Facilities:<br />${labels.map(escapeHtml).join(', ')}</p>`;
+}
+
 // How far the current origin may move (in degrees, about 100 m) before a
 // route distance measured from the old origin is no longer shown.
 const ROUTE_ORIGIN_TOLERANCE_DEGREES = 0.001;
@@ -1419,6 +1658,9 @@ function initMap() {
         if (selectedFuelType) {
             url.searchParams.set('fuel_type', selectedFuelType);
         }
+        if (document.getElementById('exclude-motorway')?.checked) {
+            url.searchParams.set('exclude_motorway', 'true');
+        }
 
         const bounds = map.getBounds();
         if (!bounds) {
@@ -1469,6 +1711,15 @@ function initMap() {
 
         requestStationsForCurrentView();
     });
+
+    const excludeMotorwayCheckbox = document.getElementById('exclude-motorway');
+    if (excludeMotorwayCheckbox) {
+        excludeMotorwayCheckbox.checked = readStoredValue(EXCLUDE_MOTORWAY_STORAGE_KEY) === 'true';
+        excludeMotorwayCheckbox.addEventListener('change', () => {
+            writeStoredValue(EXCLUDE_MOTORWAY_STORAGE_KEY, String(excludeMotorwayCheckbox.checked));
+            requestStationsForCurrentView();
+        });
+    }
 
     const placeAutocomplete = new google.maps.places.PlaceAutocompleteElement();
     placeAutocomplete.id = 'location-input';
@@ -1574,6 +1825,7 @@ function renderPins(pins) {
                 infoWindow.close();
                 infoWindowsById.delete(id);
             }
+            infoContentById.delete(id);
         }
     });
 
@@ -1582,7 +1834,6 @@ function renderPins(pins) {
     pinList.forEach(pin => {
         const id = String(pin.id);
         stationSnapshotsById.set(id, pin);
-        const sortedPrices = getSortedPrices(pin.prices);
         const stationName = pin?.name || 'Unnamed Station';
         const safeStationName = escapeHtml(stationName);
         const phoneHtml = pin?.phone && pin?.phone_uri
@@ -1592,11 +1843,14 @@ function renderPins(pins) {
         const infoContent = `
             <div class="info-window">
                 <h3>${safeStationName}</h3>
+                ${getStationTagsHtml(pin)}
                 <p class="distance">${getDistanceHtmlForPin(pin, isDistanceSelected)}</p>
                 <div class="prices-header">⛽ Prices:</div>
-                <table class="prices"><thead><tr><th>Fuel type</th><th>Price</th></tr></thead><tbody>${sortedPrices.length > 0 ? sortedPrices.map(p => `<tr><td>${getFuelTypeLabelHtml(p.fuel_type, selectedFuelType)}</td><td>${getFuelPriceHtml(p.fuel_type, p.price, selectedFuelType)}</td></tr>`).join('') : '<tr><td colspan="2">No price data available</td></tr>'}</tbody></table>
+                ${getPricesTableHtml(pin, selectedFuelType)}
+                ${getOpeningHoursHtml(pin)}
                 <p class="address">📍 Address:<br />${buildAddressLinkHtml(pin)}</p>
                 <p class="phone">📞 Telephone:<br />${phoneHtml}</p>
+                ${getAmenitiesHtml(pin)}
                 <p><button type="button" class="link-button info-window-route-link" data-route-id="${escapeHtml(String(pin.id))}">Show driving route on map</button></p>
             </div>
         `;
@@ -1609,8 +1863,9 @@ function renderPins(pins) {
             setMarkerColor(existingMarker, markerColorByPinId.get(id) || MARKER_COLOR_DEFAULT);
 
             const existingInfoWindow = infoWindowsById.get(id);
-            if (existingInfoWindow) {
+            if (existingInfoWindow && infoContentById.get(id) !== infoContent) {
                 existingInfoWindow.setContent(infoContent);
+                infoContentById.set(id, infoContent);
             }
 
             bounds.extend(getMarkerPosition(existingMarker));
@@ -1646,6 +1901,7 @@ function renderPins(pins) {
 
         markersById.set(id, marker);
         infoWindowsById.set(id, infoWindow);
+        infoContentById.set(id, infoContent);
     });
 
     // Fit map to show all markers
@@ -1675,14 +1931,14 @@ function renderStationInfo(pins) {
     }
 
     const stationInfoHtml = pinsForInfoList.map(pin => {
-        const sortedPrices = getSortedPrices(pin.prices);
         const safeStationName = escapeHtml(pin?.name || 'Unnamed Station');
 
         return `
         <div class="location-list-item" data-marker-id="${escapeHtml(String(pin.id))}">
             <h3><button type="button" class="station-name-button">${safeStationName}</button></h3>
+            ${getStationTagsHtml(pin)}
             <p class="distance">${getDistanceHtmlForPin(pin, isDistanceSelected)}</p>
-            <table class="prices"><thead><tr><th>Fuel type</th><th>Price</th></tr></thead><tbody>${sortedPrices.length > 0 ? sortedPrices.map(p => `<tr><td class="price-label">${getFuelTypeLabelHtml(p.fuel_type, selectedFuelType)}</td><td class="price-value">${getFuelPriceHtml(p.fuel_type, p.price, selectedFuelType)}</td></tr>`).join('') : '<tr><td colspan="2">No price data available</td></tr>'}</tbody></table>
+            ${getPricesTableHtml(pin, selectedFuelType)}
             <p><button type="button" class="link-button show-route-link" data-route-id="${escapeHtml(String(pin.id))}">Show driving route on map</button></p>
         </div>
     `;

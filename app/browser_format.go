@@ -15,8 +15,9 @@ var (
 )
 
 type BrowserFuelPrice struct {
-	FuelType string  `json:"fuel_type"`
-	Price    float64 `json:"price"`
+	FuelType  string  `json:"fuel_type"`
+	Price     float64 `json:"price"`
+	UpdatedAt string  `json:"updated_at,omitempty"` // RFC 3339, UTC
 }
 
 type BrowserStation struct {
@@ -30,6 +31,11 @@ type BrowserStation struct {
 	Phone    string             `json:"phone,omitempty"`
 	PhoneURI string             `json:"phone_uri,omitempty"`
 	Distance float64            `json:"distance"`
+
+	Motorway     bool                 `json:"motorway,omitempty"`
+	Supermarket  bool                 `json:"supermarket,omitempty"`
+	Amenities    []string             `json:"amenities,omitempty"`
+	OpeningHours *BrowserOpeningHours `json:"opening_hours,omitempty"`
 }
 
 func toBrowserStations(stations []Station) []BrowserStation {
@@ -47,6 +53,11 @@ func toBrowserStations(stations []Station) []BrowserStation {
 			Phone:    phone,
 			PhoneURI: phoneURI,
 			Distance: sanitizeDistanceForBrowser(s.Distance),
+
+			Motorway:     s.IsMotorwayServiceStation,
+			Supermarket:  s.IsSupermarketServiceStation,
+			Amenities:    s.Amenities.codes(),
+			OpeningHours: s.OpeningTimes.toBrowser(),
 		}
 	}
 	return formatted
@@ -92,8 +103,9 @@ func sanitizeFuelPricesForBrowser(prices []FuelPrice) []BrowserFuelPrice {
 		}
 
 		sanitized = append(sanitized, BrowserFuelPrice{
-			FuelType: fuelType,
-			Price:    price.Price,
+			FuelType:  fuelType,
+			Price:     price.Price,
+			UpdatedAt: price.PriceLastUpdated.browserString(),
 		})
 	}
 	return sanitized

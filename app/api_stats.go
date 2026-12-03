@@ -14,9 +14,12 @@ const (
 	// Two missed stations cycles (stationsCycleCooldown).
 	statsWarnOldestStationsMemoryCacheAge = 6 * time.Hour
 	statsWarnOldestPricesMemoryCacheAge   = 15 * time.Minute
-	statsWarn403RatioPercent              = 20.0
-	statsWarn4xxRatioPercent              = 40.0
-	statsWarnNetworkErrorRatioPercent     = 10.0
+	// A price the station has not updated for this long may be out of date
+	// (the frontend flags it too).
+	stalePriceAge                     = 30 * 24 * time.Hour
+	statsWarn403RatioPercent          = 20.0
+	statsWarn4xxRatioPercent          = 40.0
+	statsWarnNetworkErrorRatioPercent = 10.0
 )
 
 type statsResponse struct {
@@ -44,6 +47,7 @@ type memoryInfo struct {
 	OpenStationsWithoutPricesCount    int    `json:"open_stations_without_prices_count"`
 	PriceStationsCount                int    `json:"price_stations_count"`
 	StationPriceEntriesCount          int    `json:"station_price_entries_count"`
+	StalePriceEntriesCount            int    `json:"stale_price_entries_count"` // not updated by the station for 30 days
 	StationLocationsCount             int    `json:"station_locations_count"`
 	FuelTypesCachedCount              int    `json:"fuel_types_cached_count"`
 	CachedStationPagesCount           int    `json:"cached_station_pages_count"`
@@ -156,8 +160,15 @@ func collectMemoryStats(now time.Time) memoryInfo {
 	priceStationsMutex.Lock()
 	priceStationsCount := len(priceStations)
 	priceEntryCount := 0
+	stalePriceCount := 0
+	staleBefore := FeedTime(now.Add(-stalePriceAge).Unix())
 	for _, station := range priceStations {
 		priceEntryCount += len(station.FuelPrices)
+		for _, price := range station.FuelPrices {
+			if price.PriceLastUpdated != 0 && price.PriceLastUpdated < staleBefore {
+				stalePriceCount++
+			}
+		}
 	}
 	// Open stations the map shows without a single price.
 	openWithoutPrices := 0
@@ -186,6 +197,7 @@ func collectMemoryStats(now time.Time) memoryInfo {
 		OpenStationsWithoutPricesCount:    openWithoutPrices,
 		PriceStationsCount:                priceStationsCount,
 		StationPriceEntriesCount:          priceEntryCount,
+		StalePriceEntriesCount:            stalePriceCount,
 		StationLocationsCount:             stationsCount, // every station has a location; kept for /api/stats compatibility
 		FuelTypesCachedCount:              fuelTypesCount,
 		CachedStationPagesCount:           cachedStationPagesCount,

@@ -21,6 +21,11 @@
     --control-bg: #fbfcff;
     --control-border: #d6d6d6;
     --spinner: #111111;
+    --open-text: #1b6e33;
+    --open-bg: #e3f4e8;
+    --closed-text: #a1261c;
+    --closed-bg: #fbe6e4;
+    --stale-text: #8a5300;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -40,6 +45,11 @@
         --control-bg: #13181d;
         --control-border: #394350;
         --spinner: #e9edf2;
+        --open-text: #8fe0a5;
+        --open-bg: #1d3325;
+        --closed-text: #ffaaa1;
+        --closed-bg: #3d2220;
+        --stale-text: #f0b24f;
     }
 }
 
@@ -239,7 +249,7 @@ body.info-closed #info {
 
 .info-window {
     padding: 10px;
-    max-width: 200px;
+    max-width: 260px;
     background: var(--panel-bg);
     color: var(--text);
 }
@@ -434,4 +444,90 @@ body.info-closed #info {
         -webkit-overflow-scrolling: auto;
         touch-action: pan-y;
     }
+}
+
+/* Hide motorway services */
+#info #location-sorter .filter-toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 10px 2px 0;
+    font-size: 15px;
+    color: var(--subtle-text);
+    cursor: pointer;
+}
+
+#info #location-sorter .filter-toggle input {
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    accent-color: var(--link);
+}
+
+/* Open now, motorway services, supermarket */
+.station-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin: 4px 0;
+}
+
+.station-tags .tag {
+    display: inline-block;
+    padding: 1px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--muted-border);
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--subtle-text);
+}
+
+.station-tags .tag-open {
+    color: var(--open-text);
+    background: var(--open-bg);
+    border-color: transparent;
+}
+
+.station-tags .tag-closed {
+    color: var(--closed-text);
+    background: var(--closed-bg);
+    border-color: transparent;
+}
+
+/* When each price was updated */
+.prices .price-updated {
+    font-size: 12px;
+    color: var(--muted-text);
+    text-align: right;
+    white-space: nowrap;
+}
+
+.prices .price-updated.is-stale {
+    color: var(--stale-text);
+}
+
+/* Opening hours */
+.opening-hours summary {
+    cursor: pointer;
+    font-size: 14px;
+    color: var(--subtle-text);
+}
+
+.opening-hours table {
+    font-size: 13px;
+}
+
+.opening-hours th {
+    font-weight: normal;
+    padding-right: 10px;
+}
+
+.opening-hours tr.is-today th,
+.opening-hours tr.is-today td {
+    font-weight: bold;
+}
+
+.opening-hours .note {
+    font-size: 12px;
+    color: var(--muted-text);
 }

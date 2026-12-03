@@ -47,6 +47,20 @@ func TestStationsQueryNeverMatchesClosedStations(t *testing.T) {
 	}
 }
 
+func TestStationsQueryExcludeMotorway(t *testing.T) {
+	motorway := Station{IsMotorwayServiceStation: true}
+	if !(stationsQuery{}).matches(&motorway) {
+		t.Error("expected motorway services to match by default")
+	}
+	q := stationsQuery{excludeMotorway: true}
+	if q.matches(&motorway) {
+		t.Error("expected motorway services to be excluded")
+	}
+	if !q.matches(&Station{}) {
+		t.Error("expected other stations to still match")
+	}
+}
+
 func TestStationsQueryMatchesFuelType(t *testing.T) {
 	q := stationsQuery{fuelType: "DIESEL"}
 	if !q.matches(&Station{FuelTypes: []string{"E10", "DIESEL"}}) {

@@ -1,5 +1,6 @@
 // GET /api/stations: stations near a point or inside the map's bounding box,
-// optionally filtered by fuel type, at most 100 per response.
+// optionally filtered by fuel type and without motorway services, at most 100
+// per response. Closed stations are never included.
 package main
 
 import (
@@ -98,7 +99,8 @@ func validateBboxRange(minLat, minLng, maxLat, maxLng float64) error {
 
 // stationsQuery is a parsed and validated /api/stations request.
 type stationsQuery struct {
-	fuelType string // "" means no filter
+	fuelType        string // "" means no filter
+	excludeMotorway bool   // leave out motorway service stations
 
 	hasLocation bool // lat and lng were both given: sort by distance from them
 	lat, lng    float64
@@ -143,6 +145,14 @@ func parseStationsQuery(r *http.Request) (q stationsQuery, badRequest string) {
 	q.fuelType = params.Get("fuel_type")
 	if q.fuelType != "" && !fuelTypePattern.MatchString(q.fuelType) {
 		return q, "Invalid fuel_type. Use 1-16 chars: A-Z, 0-9, and underscore only."
+	}
+
+	switch params.Get("exclude_motorway") {
+	case "", "0", "false":
+	case "1", "true":
+		q.excludeMotorway = true
+	default:
+		return q, "Invalid exclude_motorway. Use true or false."
 	}
 
 	lat := params.Get("lat")
@@ -191,7 +201,7 @@ func parseStationsQuery(r *http.Request) (q stationsQuery, badRequest string) {
 
 	// Logged only once validated, so a request cannot put arbitrary text
 	// (e.g. newlines forging log lines) into the log.
-	log.Printf("[WEB] Received request for stations with fuel type %q, location %q,%q, bbox %t", q.fuelType, lat, lng, q.hasBBox)
+	log.Printf("[WEB] Received request for stations with fuel type %q, location %q,%q, bbox %t, exclude motorway %t", q.fuelType, lat, lng, q.hasBBox, q.excludeMotorway)
 	return q, ""
 }
 

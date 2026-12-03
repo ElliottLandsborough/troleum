@@ -13,9 +13,9 @@ import (
 
 // FuelPrice returned as nested struct within PriceStation, which is returned by the prices endpoint
 type FuelPrice struct {
-	FuelType string  `json:"fuel_type"`
-	Price    float64 `json:"price"`
-	// PriceLastUpdated time.Time `json:"price_last_updated"`
+	FuelType         string   `json:"fuel_type"`
+	Price            float64  `json:"price"`
+	PriceLastUpdated FeedTime `json:"price_last_updated"`
 }
 
 // PriceStation struct returned by the prices endpoint, containing station details and a list of fuel prices

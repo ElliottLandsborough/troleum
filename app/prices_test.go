@@ -49,7 +49,7 @@ func TestNormalizePriceStationsFuelPrices(t *testing.T) {
 	if converted != 2 || dropped != 3 {
 		t.Fatalf("expected 2 conversions and 3 dropped, got %d and %d", converted, dropped)
 	}
-	want := []FuelPrice{{"E10", 160.9}, {"B7_STANDARD", 187.9}, {"DIESEL", 152.9}}
+	want := []FuelPrice{{FuelType: "E10", Price: 160.9}, {FuelType: "B7_STANDARD", Price: 187.9}, {FuelType: "DIESEL", Price: 152.9}}
 	got := input[0].FuelPrices
 	if len(got) != len(want) {
 		t.Fatalf("expected prices %v, got %v", want, got)
