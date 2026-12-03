@@ -51,6 +51,45 @@ body {
     color: var(--text);
 }
 
+/* Hidden visually but still read by screen readers. */
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+:focus-visible {
+    outline: 2px solid var(--link);
+    outline-offset: 2px;
+}
+
+/* A button that looks like a link. */
+.link-button {
+    font: inherit;
+    color: var(--link);
+    background: none;
+    border: 0;
+    padding: 0;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+.location-hint {
+    font-size: 0.95em;
+    color: #e67c2c;
+    margin-top: 4px;
+}
+
+#retry-location-btn {
+    margin-left: 8px;
+}
+
 #map {
     width: 100%;
     height: calc(100% - 64px);
@@ -176,10 +215,26 @@ body.info-closed #info {
     padding: 4px;
 }
 
+#info #location-list .location-list-item:focus-within {
+    box-shadow: inset 0 0 0 1px var(--link);
+}
+
 #info #location-list .location-list-item h3 {
     margin-bottom: 5px;
-    color: var(--link);
     font-size: 16px;
+}
+
+/* The station name is a button so the list works from the keyboard; it
+   keeps the look of the heading it sits in. */
+.station-name-button {
+    font: inherit;
+    font-weight: bold;
+    color: var(--link);
+    background: none;
+    border: 0;
+    padding: 0;
+    text-align: left;
+    cursor: pointer;
 }
 
 .info-window {
@@ -194,6 +249,10 @@ body.info-closed #info {
     color: var(--link);
     font-size: 16px;
     padding-right: 44px;
+}
+
+.info-window > * + * {
+    margin-top: 12px;
 }
 
 .info-window p {

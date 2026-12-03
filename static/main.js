@@ -177,19 +177,25 @@ function focusLocationInput() {
     input.focus();
 }
 
-function getMapCenterLiteral(targetMap = map) {
-    const center = targetMap?.getCenter?.();
-    if (!center) {
+// toLatLngLiteral turns a Google Maps LatLng (lat() and lng() methods) or a
+// {lat, lng} literal into a {lat, lng} literal, or null if it has no finite
+// coordinates.
+function toLatLngLiteral(position) {
+    if (!position) {
         return null;
     }
 
-    const lat = typeof center.lat === 'function' ? center.lat() : center.lat;
-    const lng = typeof center.lng === 'function' ? center.lng() : center.lng;
+    const lat = typeof position.lat === 'function' ? position.lat() : position.lat;
+    const lng = typeof position.lng === 'function' ? position.lng() : position.lng;
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
         return null;
     }
 
     return { lat, lng };
+}
+
+function getMapCenterLiteral(targetMap = map) {
+    return toLatLngLiteral(targetMap?.getCenter?.());
 }
 
 function getCurrentMapViewState() {
@@ -271,7 +277,7 @@ function rebuildMapForThemeChange() {
 
     const viewState = getCurrentMapViewState();
     const previousSearchMarker = markersById.get('search-location');
-    const previousSearchPosition = previousSearchMarker ? getMarkerPosition(previousSearchMarker) : null;
+    const previousSearchPosition = toLatLngLiteral(previousSearchMarker ? getMarkerPosition(previousSearchMarker) : null);
     const selectedMarkerId = selectedStationMarkerId;
     const routedStationId = activeRouteStationId;
 
@@ -300,29 +306,24 @@ function rebuildMapForThemeChange() {
     }
 
     if (previousSearchPosition) {
-        const lat = typeof previousSearchPosition.lat === 'function' ? previousSearchPosition.lat() : previousSearchPosition.lat;
-        const lng = typeof previousSearchPosition.lng === 'function' ? previousSearchPosition.lng() : previousSearchPosition.lng;
+        const rebuiltSearchMarker = createMapMarker(buildLocationMarkerOptions(
+            previousSearchPosition,
+            'Search Location',
+            999999,
+            MARKER_COLOR_DEFAULT,
+            'circle',
+        ));
+        markersById.set('search-location', rebuiltSearchMarker);
 
-        if (Number.isFinite(lat) && Number.isFinite(lng)) {
-            const rebuiltSearchMarker = createMapMarker(buildLocationMarkerOptions(
-                { lat, lng },
-                'Search Location',
-                999999,
-                MARKER_COLOR_DEFAULT,
-                'circle',
-            ));
-            markersById.set('search-location', rebuiltSearchMarker);
-
-            if (!searchLocationInfoWindow) {
-                searchLocationInfoWindow = new google.maps.InfoWindow({
-                    content: getSearchLocationInfoContent(),
-                });
-            }
-
-            addMarkerClickListener(rebuiltSearchMarker, () => {
-                openSearchLocationInfoWindow();
+        if (!searchLocationInfoWindow) {
+            searchLocationInfoWindow = new google.maps.InfoWindow({
+                content: getSearchLocationInfoContent(),
             });
         }
+
+        addMarkerClickListener(rebuiltSearchMarker, () => {
+            openSearchLocationInfoWindow();
+        });
     }
 
     if (userLat != null && userLng != null) {
@@ -349,11 +350,7 @@ function rebuildMapForThemeChange() {
     if (isFollowingMyLocation) {
         setFollowMeMode();
     } else if (previousSearchPosition) {
-        const lat = typeof previousSearchPosition.lat === 'function' ? previousSearchPosition.lat() : previousSearchPosition.lat;
-        const lng = typeof previousSearchPosition.lng === 'function' ? previousSearchPosition.lng() : previousSearchPosition.lng;
-        if (Number.isFinite(lat) && Number.isFinite(lng)) {
-            setSearchLocationMode(lat, lng);
-        }
+        setSearchLocationMode(previousSearchPosition.lat, previousSearchPosition.lng);
     } else {
         updateFollowMeUI();
     }
@@ -459,7 +456,6 @@ function showRetryLocationButton() {
     btn.id = 'retry-location-btn';
     btn.type = 'button';
     btn.textContent = 'Retry Location';
-    btn.style.marginLeft = '8px';
     btn.onclick = () => {
         hideRetryLocationButton();
         centerMapOnUserLocation();
@@ -469,7 +465,7 @@ function showRetryLocationButton() {
     // Show the retry location hint
     const hint = document.getElementById('retry-location-hint');
     if (hint) {
-        hint.style.display = '';
+        hint.hidden = false;
     }
 }
 
@@ -482,11 +478,11 @@ function hideRetryLocationButton() {
     // Hide the retry location hint
     const hint = document.getElementById('retry-location-hint');
     if (hint) {
-        hint.style.display = 'none';
+        hint.hidden = true;
     }
 }
 
-const RETRY_LOCATION_HINT_HTML = 'Location access was denied. <span class="retry-location-link" style="text-decoration: underline; cursor: pointer;">Retry</span> or allow location in your browser settings.';
+const RETRY_LOCATION_HINT_HTML = 'Location access was denied. <button type="button" class="link-button retry-location-link">Retry</button> or allow location in your browser settings.';
 const BLOCKED_LOCATION_HINT_HTML = 'Location access is <b>blocked</b>. Please enable it in your browser settings.';
 
 function showLocationHint(html) {
@@ -495,7 +491,7 @@ function showLocationHint(html) {
         return;
     }
     hint.innerHTML = html;
-    hint.style.display = '';
+    hint.hidden = false;
 }
 
 // Shows why location is unavailable: blocked for good (the user must change
@@ -893,13 +889,9 @@ function getStationRequestOrigin() {
     }
 
     const searchMarker = markersById.get('search-location');
-    const searchPosition = searchMarker ? getMarkerPosition(searchMarker) : null;
+    const searchPosition = toLatLngLiteral(searchMarker ? getMarkerPosition(searchMarker) : null);
     if (searchPosition) {
-        const lat = typeof searchPosition.lat === 'function' ? searchPosition.lat() : searchPosition.lat;
-        const lng = typeof searchPosition.lng === 'function' ? searchPosition.lng() : searchPosition.lng;
-        if (Number.isFinite(lat) && Number.isFinite(lng)) {
-            return { lat, lng };
-        }
+        return searchPosition;
     }
 
     if (userLat != null && userLng != null) {
@@ -1051,8 +1043,14 @@ function getFuelTypeLabelHtml(fuelType, selectedFuelType) {
     return label;
 }
 
+// formatPrice shows a price in pence per litre, e.g. 152.9 -> "152.9p".
+function formatPrice(price) {
+    const pence = Number(price);
+    return Number.isFinite(pence) ? `${pence.toFixed(1)}p` : String(price);
+}
+
 function getFuelPriceHtml(fuelType, price, selectedFuelType) {
-    const safePrice = escapeHtml(String(price));
+    const safePrice = escapeHtml(formatPrice(price));
     if (selectedFuelType && selectedFuelType === fuelType) {
         return `<strong>${safePrice}</strong>`;
     }
@@ -1065,7 +1063,8 @@ function getDistanceHtml(distance, isDistanceSelected) {
     if (distance == null || distance === 0) {
         return '';
     }
-    const valueText = `${distance.toFixed(2)} mile`;
+    const roundedText = distance.toFixed(2);
+    const valueText = `${roundedText} ${roundedText === '1.00' ? 'mile' : 'miles'}`;
     const safeValueText = escapeHtml(valueText);
 
     if (isDistanceSelected) {
@@ -1144,13 +1143,9 @@ function getCurrentRouteOrigin() {
 
     const searchMarker = markersById.get('search-location');
     if (searchMarker && !isFollowingMyLocation) {
-        const position = getMarkerPosition(searchMarker);
+        const position = toLatLngLiteral(getMarkerPosition(searchMarker));
         if (position) {
-            const lat = typeof position.lat === 'function' ? position.lat() : position.lat;
-            const lng = typeof position.lng === 'function' ? position.lng() : position.lng;
-            if (Number.isFinite(lat) && Number.isFinite(lng)) {
-                return { lat, lng };
-            }
+            return position;
         }
     }
 
@@ -1270,13 +1265,13 @@ function updateSortOptionsFromPins(pinList) {
 
     const distanceOption = document.createElement('option');
     distanceOption.value = 'distance';
-    distanceOption.textContent = 'Distance (order by)';
+    distanceOption.textContent = 'Nearest first';
     sortSelect.appendChild(distanceOption);
 
     sortedFuelTypes.forEach(fuelType => {
         const option = document.createElement('option');
         option.value = fuelType;
-        option.textContent = getFuelTypeLabel(fuelType);
+        option.textContent = `Cheapest ${getFuelTypeLabel(fuelType)}`;
         sortSelect.appendChild(option);
     });
 
@@ -1504,12 +1499,12 @@ function initMap() {
             return;
         }
 
-        const lat = typeof location.lat === 'function' ? location.lat() : location.lat;
-        const lng = typeof location.lng === 'function' ? location.lng() : location.lng;
-        if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+        const position = toLatLngLiteral(location);
+        if (!position) {
             alert('No details available for this location');
             return;
         }
+        const { lat, lng } = position;
 
         searchSetAddress = place.formattedAddress || place.displayName || null;
         if (!searchSetAddress) {
@@ -1596,13 +1591,13 @@ function renderPins(pins) {
         if (id === 'user-location') return; // never overwrite the user location marker
         const infoContent = `
             <div class="info-window">
-                <h3>${safeStationName}</h3><br />
-                <p class="distance">${getDistanceHtmlForPin(pin, isDistanceSelected)}</p><br />
+                <h3>${safeStationName}</h3>
+                <p class="distance">${getDistanceHtmlForPin(pin, isDistanceSelected)}</p>
                 <div class="prices-header">⛽ Prices:</div>
-                <table class="prices"><thead><tr><th>Fuel type</th><th>Price</th></tr></thead><tbody>${sortedPrices.length > 0 ? sortedPrices.map(p => `<tr><td>${getFuelTypeLabelHtml(p.fuel_type, selectedFuelType)}</td><td>${getFuelPriceHtml(p.fuel_type, p.price, selectedFuelType)}</td></tr>`).join('') : '<tr><td colspan="2">No price data available</td></tr>'}</tbody></table><br />
-                <p class="address">📍 Address:<br />${buildAddressLinkHtml(pin)}</p><br />
-                <p class="phone">📞 Telephone:<br />${phoneHtml}</p><br />
-                <p><a href="#" class="info-window-route-link" data-route-id="${escapeHtml(String(pin.id))}">Show driving route on map</a></p>
+                <table class="prices"><thead><tr><th>Fuel type</th><th>Price</th></tr></thead><tbody>${sortedPrices.length > 0 ? sortedPrices.map(p => `<tr><td>${getFuelTypeLabelHtml(p.fuel_type, selectedFuelType)}</td><td>${getFuelPriceHtml(p.fuel_type, p.price, selectedFuelType)}</td></tr>`).join('') : '<tr><td colspan="2">No price data available</td></tr>'}</tbody></table>
+                <p class="address">📍 Address:<br />${buildAddressLinkHtml(pin)}</p>
+                <p class="phone">📞 Telephone:<br />${phoneHtml}</p>
+                <p><button type="button" class="link-button info-window-route-link" data-route-id="${escapeHtml(String(pin.id))}">Show driving route on map</button></p>
             </div>
         `;
 
@@ -1672,8 +1667,10 @@ function renderStationInfo(pins) {
     const selectedFuelType = getSelectedFuelSortValue();
     const isDistanceSelected = selectedFuelType == null;
 
+    announceStationCount(pinsForInfoList.length);
+
     if (pinsForInfoList.length === 0) {
-        infoDiv.innerHTML = '<div class="location-list-item">No stations found in this area.</div>';
+        infoDiv.innerHTML = '<div class="location-list-placeholder"><p>No stations found in this area.</p></div>';
         return;
     }
 
@@ -1683,33 +1680,53 @@ function renderStationInfo(pins) {
 
         return `
         <div class="location-list-item" data-marker-id="${escapeHtml(String(pin.id))}">
-            <h3>${safeStationName}</h3>
+            <h3><button type="button" class="station-name-button">${safeStationName}</button></h3>
             <p class="distance">${getDistanceHtmlForPin(pin, isDistanceSelected)}</p>
             <table class="prices"><thead><tr><th>Fuel type</th><th>Price</th></tr></thead><tbody>${sortedPrices.length > 0 ? sortedPrices.map(p => `<tr><td class="price-label">${getFuelTypeLabelHtml(p.fuel_type, selectedFuelType)}</td><td class="price-value">${getFuelPriceHtml(p.fuel_type, p.price, selectedFuelType)}</td></tr>`).join('') : '<tr><td colspan="2">No price data available</td></tr>'}</tbody></table>
-            <p><a href="#" class="show-route-link" data-route-id="${escapeHtml(String(pin.id))}">Show driving route on map</a></p>
+            <p><button type="button" class="link-button show-route-link" data-route-id="${escapeHtml(String(pin.id))}">Show driving route on map</button></p>
         </div>
     `;
     }).join('<hr>');
 
     infoDiv.innerHTML = stationInfoHtml;
-
-    infoDiv.querySelectorAll('.location-list-item').forEach(item => {
-        item.addEventListener('click', () => {
-            openStationInfoWindow(item.dataset.markerId);
-            closeInfoPanelForMapInteraction();
-        });
-    });
-
-    infoDiv.querySelectorAll('.show-route-link').forEach(link => {
-        link.addEventListener('click', event => {
-            event.preventDefault();
-            event.stopPropagation();
-            closeInfoPanelForMapInteraction();
-            showRouteForStation(link.dataset.routeId);
-        });
-    });
-
     updateSelectedLocationListItem(selectedStationMarkerId);
+}
+
+// Tells screen reader users how many stations the list now shows. Setting
+// the same text again is not re-announced, so panning without changing the
+// count stays quiet.
+function announceStationCount(count) {
+    const status = document.getElementById('station-count');
+    if (!status) {
+        return;
+    }
+    const text = count === 0
+        ? 'No stations found in this area.'
+        : `${count} ${count === 1 ? 'station' : 'stations'} shown.`;
+    if (status.textContent !== text) {
+        status.textContent = text;
+    }
+}
+
+// One listener handles every station in the list, however often it is
+// re-rendered: the route button shows a route, anything else in a station
+// (its name button included) opens it on the map.
+function handleLocationListClick(event) {
+    const target = event.target instanceof Element ? event.target : null;
+
+    const routeButton = target?.closest('.show-route-link');
+    if (routeButton) {
+        event.preventDefault();
+        closeInfoPanelForMapInteraction();
+        showRouteForStation(routeButton.dataset.routeId);
+        return;
+    }
+
+    const item = target?.closest('.location-list-item');
+    if (item?.dataset.markerId) {
+        openStationInfoWindow(item.dataset.markerId);
+        closeInfoPanelForMapInteraction();
+    }
 }
 
 // Function to get the user's current location and center the map on it
@@ -1757,6 +1774,8 @@ function centerMapOnUserLocation() {
 }
 
 document.addEventListener('DOMContentLoaded', function() {
+    document.getElementById('location-list')?.addEventListener('click', handleLocationListClick);
+
     document.addEventListener('click', event => {
         const routeLink = event.target?.closest?.('.info-window-route-link');
         if (!routeLink) {
@@ -1776,5 +1795,3 @@ document.addEventListener('DOMContentLoaded', function() {
     initInfoPanelControls();
 });
 
-window.showRouteForStation = showRouteForStation;
-window.toggleInfoPanel = toggleInfoPanel;

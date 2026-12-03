@@ -47,39 +47,42 @@
     </script>
 </head>
 <body>
-    <div class="top-nav">
-        <input id="location-input" title="Enter a location" type="text" placeholder="Enter a location">
-        <div id="retry-location-hint" style="display:none; font-size: 0.95em; color: #e67c2c; margin-top: 4px;">
-            Location access was denied. <span class="retry-location-link" style="text-decoration: underline; cursor: pointer;">Retry</span> or allow location in your browser settings.
+    <header class="top-nav">
+        <h1 class="visually-hidden">Troleum: UK fuel prices near you</h1>
+        <input id="location-input" type="text" aria-label="Enter a location" placeholder="Enter a location" autocomplete="off">
+        <div id="retry-location-hint" class="location-hint" hidden>
+            Location access was denied. <button type="button" class="link-button retry-location-link">Retry</button> or allow location in your browser settings.
         </div>
-        <button id="menu-toggle" title="Toggle menu">
-            <svg class="menu-icon menu-icon-open" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M4 18L20 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-            <path d="M4 12L20 12" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-            <path d="M4 6L20 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+        <button id="menu-toggle" type="button" aria-controls="info" aria-expanded="true" aria-label="Hide station list panel">
+            <svg class="menu-icon menu-icon-open" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+                <path d="M4 18L20 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+                <path d="M4 12L20 12" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+                <path d="M4 6L20 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
             </svg>
-            <svg class="menu-icon menu-icon-close" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path fill-rule="evenodd" clip-rule="evenodd" d="M5.29289 5.29289C5.68342 4.90237 6.31658 4.90237 6.70711 5.29289L12 10.5858L17.2929 5.29289C17.6834 4.90237 18.3166 4.90237 18.7071 5.29289C19.0976 5.68342 19.0976 6.31658 18.7071 6.70711L13.4142 12L18.7071 17.2929C19.0976 17.6834 19.0976 18.3166 18.7071 18.7071C18.3166 19.0976 17.6834 19.0976 17.2929 18.7071L12 13.4142L6.70711 18.7071C6.31658 19.0976 5.68342 19.0976 5.29289 18.7071C4.90237 18.3166 4.90237 17.6834 5.29289 17.2929L10.5858 12L5.29289 6.70711C4.90237 6.31658 4.90237 5.68342 5.29289 5.29289Z" fill="currentColor"/>
+            <svg class="menu-icon menu-icon-close" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+                <path fill-rule="evenodd" clip-rule="evenodd" d="M5.29289 5.29289C5.68342 4.90237 6.31658 4.90237 6.70711 5.29289L12 10.5858L17.2929 5.29289C17.6834 4.90237 18.3166 4.90237 18.7071 5.29289C19.0976 5.68342 19.0976 6.31658 18.7071 6.70711L13.4142 12L18.7071 17.2929C19.0976 17.6834 19.0976 18.3166 18.7071 18.7071C18.3166 19.0976 17.6834 19.0976 17.2929 18.7071L12 13.4142L6.70711 18.7071C6.31658 19.0976 5.68342 19.0976 5.29289 18.7071C4.90237 18.3166 4.90237 17.6834 5.29289 17.2929L10.5858 12L5.29289 6.70711C4.90237 6.31658 4.90237 5.68342 5.29289 5.29289Z" fill="currentColor"/>
             </svg>
         </button>
-    </div>
+    </header>
 
-    <div id="info">
+    <aside id="info" aria-label="Stations">
         <div id="location-sorter">
+            <label for="sort-options" class="visually-hidden">Sort stations by</label>
             <select id="sort-options">
-                <option value="distance">Distance (order by)</option>
+                <option value="distance">Nearest first</option>
             </select>
         </div>
+        <p id="station-count" class="visually-hidden" role="status"></p>
         <div id="location-list">
             <div class="location-list-placeholder">
                 <p>Loading stations...</p>
             </div>
         </div>
-    </div>
+    </aside>
 
-    <div id="map"></div>
+    <main id="map" aria-label="Map of fuel stations"></main>
 
     <script src="main.js?v=__ASSET_VERSION__"></script>
-    <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyBZBhqOIrxogvyAYko5uFbl7kH9nR28HS0&callback=initMap&libraries=places,marker,routes&loading=async" async defer></script>
+    <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyBZBhqOIrxogvyAYko5uFbl7kH9nR28HS0&callback=initMap&libraries=places,marker,routes&loading=async" async></script>
 </body>
 </html>
