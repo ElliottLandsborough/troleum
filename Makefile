@@ -5,6 +5,7 @@ CONTAINER_PORT ?= 8080
 LOCAL_ENV_FILE ?= .env
 LOCAL_JSON_DIR ?= $(CURDIR)/json
 LOCAL_TMPFS ?= /tmp:rw,noexec,nosuid,nodev,size=64m
+LOCAL_EXTRA_RUN_ARGS ?=
 
 # Memory cap for the container. In production (Dec 2026) the app uses
 # about 20-30 MB, peaking at 31 MB (memory.peak, startup included), so this
@@ -55,13 +56,15 @@ endif
 GOAMD64 ?= v3
 ASSET_VERSION ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)-$(shell date +%Y%m%d%H%M%S)
 
-.PHONY: help build run stop restart logs logs-app open clean test test-js rebuildrun \
+.PHONY: help build run run-local-data stop restart logs logs-app open clean test test-js rebuildrun \
 	build-remote-image save-image send-image send-prod-env run-remote deploy-to-production deploy-testing-to-production delete-local-image-tar remote-logs
 
 help:
 	@echo "Available targets:"
 	@echo "  make build    - docker build the local image"
 	@echo "  make run      - build and run the local app with .env loaded by docker run"
+	@echo "  make run-local-data - update all the prices in json/ to recent times, then run the app"
+	@echo "                  on just those saved pages, without fetching from the API (for local testing)"
 	@echo "  make stop     - stop and remove the local container"
 	@echo "  make restart  - stop, rebuild, and run again"
 	@echo "  make logs     - follow local app logs"
@@ -105,10 +108,19 @@ run: stop
 		--tmpfs $(LOCAL_TMPFS) \
 		--env-file $(LOCAL_ENV_FILE) \
 		$(MEMORY_RUN_ARGS) \
+		$(LOCAL_EXTRA_RUN_ARGS) \
 		-p $(HOST_PORT):$(CONTAINER_PORT) \
 		-v $(LOCAL_JSON_DIR):/app/json \
 		$(IMAGE_NAME)
 	@echo "Troleum running at http://localhost:$(HOST_PORT)"
+
+# Update all the prices in json/ to recent times (see
+# scripts/freshen_page_files.py), then run the app on just those saved pages.
+# GOVAPI_ENABLED=0 and PAGE_FILES_ENABLED=1 override .env, so the API is never
+# called and nothing overwrites the pages.
+run-local-data:
+	python3 scripts/freshen_page_files.py $(LOCAL_JSON_DIR)
+	$(MAKE) run LOCAL_EXTRA_RUN_ARGS="-e GOVAPI_ENABLED=0 -e PAGE_FILES_ENABLED=1"
 
 stop:
 	docker rm -f $(CONTAINER_NAME) >/dev/null 2>&1 || true

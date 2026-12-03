@@ -42,6 +42,7 @@ The data comes from the UK government [Fuel Finder](https://www.gov.uk/governmen
 - Go 1.27
 - Docker (to run the app in a container, and to build images)
 - Node 22 or later (only for the frontend tests)
+- Python 3 (only for `make run-local-data`)
 - A `.env` file: copy `.env.example` and fill it in
 
 ### Environment Variables
@@ -66,6 +67,22 @@ make stop
 ```
 
 `make run` mounts `json/` so page files survive restarts. `make restart` rebuilds and runs again, and `make clean` also removes the local image.
+
+#### Browsing saved data without the API
+
+To try the site without calling the Fuel Finder API, run it on the pages already saved in `json/`:
+
+```bash
+make run-local-data
+```
+
+This updates all the prices in `json/` to recent times, then runs the app on just those saved pages, with fetching turned off whatever `.env` says. Saved prices are usually weeks or months old, which would make every price show as out of date (grey pins, "8 months ago"). The script moves every price timestamp forward by the same amount, so the newest price reads "just now" and the others keep their ages relative to it. Nothing else in the files changes.
+
+- The first run copies the real data to `json.original/`. To go back, delete `json/` and rename `json.original/` to `json/`.
+- Run it again whenever the prices start going grey.
+- It needs some saved pages to start from. To get them, run `make run` once with `GOVAPI_ENABLED=1` (page files are on by default) until the logs show both feeds have completed a cycle (about two minutes), then set it back to `0`.
+
+#### Running without Docker
 
 Or run the Go binary directly, from the repository root (it reads `static/`, `assets/` and `json/` relative to the working directory):
 
@@ -151,6 +168,7 @@ Cloudflare's Browser Cache TTL should be set to "Respect Existing Headers" so it
 - `static/`: the frontend (`index.html`, `main.js`, `main.css`, `404.html`, sitemap and preview image)
 - `assets/`: favicons and touch icons
 - `tests/frontend/`: frontend tests
-- `json/`: saved page files (when `PAGE_FILES_ENABLED` is on; not committed)
+- `json/`: saved page files (when `PAGE_FILES_ENABLED` is on; not committed), and `json.original/`, the real data before `make run-local-data` first changed it
 - `Dockerfile`, `Makefile`: image build, local runs and deploys
 - `load_env.sh`: exports `.env` into your shell for `go run`
+- `scripts/freshen_page_files.py`: moves the saved prices in `json/` to recent times (`make run-local-data`)

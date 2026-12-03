@@ -16,3 +16,4 @@ load_test.sh
 .env.prod
 app/json/errors*
 app/app
+json.original/
