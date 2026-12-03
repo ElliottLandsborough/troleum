@@ -1,10 +1,6 @@
 package main
 
-import (
-	"context"
-	"slices"
-	"testing"
-)
+import "testing"
 
 func TestNormalizeFuelPriceValue(t *testing.T) {
 	tests := []struct {
@@ -57,60 +53,6 @@ func TestNormalizePriceStationsFuelPrices(t *testing.T) {
 	for i := range want {
 		if got[i] != want[i] {
 			t.Fatalf("expected prices %v, got %v", want, got)
-		}
-	}
-}
-
-func TestUpdateFuelTypesCacheAndGetCachedFuelTypes(t *testing.T) {
-	resetGlobalMemoryStateForTest()
-	t.Cleanup(resetGlobalMemoryStateForTest)
-
-	priceStationsMutex.Lock()
-	priceStations = []PriceStation{
-		{NodeID: "1", FuelPrices: []FuelPrice{{FuelType: "E10"}, {FuelType: "DIESEL"}}},
-		{NodeID: "2", FuelPrices: []FuelPrice{{FuelType: "E10"}, {FuelType: "PREMIUM"}}},
-	}
-	priceStationsMutex.Unlock()
-
-	updateFuelTypesCache()
-	fuelTypes := getCachedFuelTypes()
-	if len(fuelTypes) != 3 {
-		t.Fatalf("expected 3 unique fuel types, got %d (%v)", len(fuelTypes), fuelTypes)
-	}
-
-	fuelTypes[0] = "MUTATED"
-	fresh := getCachedFuelTypes()
-	for _, value := range fresh {
-		if value == "MUTATED" {
-			t.Fatal("expected getCachedFuelTypes to return a copy")
-		}
-	}
-}
-
-func TestContinuousUpdateCachedFuelTypesStopsWhenContextCanceled(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	continuousUpdateCachedFuelTypes(ctx)
-}
-
-func TestUpdateFuelTypesCacheIsSorted(t *testing.T) {
-	resetGlobalMemoryStateForTest()
-	t.Cleanup(resetGlobalMemoryStateForTest)
-
-	priceStationsMutex.Lock()
-	priceStations = []PriceStation{
-		{NodeID: "1", FuelPrices: []FuelPrice{{FuelType: "HVO"}, {FuelType: "E5"}, {FuelType: "B7_STANDARD"}}},
-		{NodeID: "2", FuelPrices: []FuelPrice{{FuelType: "E10"}, {FuelType: "B10"}, {FuelType: "B7_PREMIUM"}}},
-	}
-	priceStationsMutex.Unlock()
-
-	// Map iteration order is random, so check several times.
-	want := []string{"B10", "B7_PREMIUM", "B7_STANDARD", "E10", "E5", "HVO"}
-	for range 20 {
-		updateFuelTypesCache()
-		if got := getCachedFuelTypes(); !slices.Equal(got, want) {
-			t.Fatalf("expected %v, got %v", want, got)
 		}
 	}
 }

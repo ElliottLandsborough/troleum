@@ -201,9 +201,6 @@ func setupWebServer() *http.Server {
 	// ?exclude_motorway=true leaves out motorway services.
 	mux.Handle("/api/stations", noStore(http.HandlerFunc(stationsAPIHandler)))
 
-	// Get the current cached fuel type list.
-	mux.Handle("/api/fuel-types", noStore(http.HandlerFunc(fuelTypesAPIHandler)))
-
 	// Get operational stats about cache freshness, memory state, and Gov API usage.
 	mux.Handle("/api/stats", noStore(http.HandlerFunc(statsAPIHandler)))
 

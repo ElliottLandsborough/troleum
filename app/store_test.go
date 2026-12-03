@@ -28,7 +28,6 @@ func TestConcurrentCacheUpdatesAndHandlers(t *testing.T) {
 			for iteration := 0; iteration < 50; iteration++ {
 				storeStationPage(pageNum, testStationPageJSON, stationNodeCount)
 				storePricePage(pageNum, testPricePageJSON, priceNodeCount)
-				updateFuelTypesCache()
 			}
 		}(i + 1)
 	}
@@ -43,14 +42,6 @@ func TestConcurrentCacheUpdatesAndHandlers(t *testing.T) {
 				stationsAPIHandler(stationRecorder, stationRequest)
 				if stationRecorder.Code != http.StatusOK {
 					t.Errorf("stations handler returned status %d", stationRecorder.Code)
-					return
-				}
-
-				fuelTypesRequest := httptest.NewRequest(http.MethodGet, "/api/fuel-types", nil)
-				fuelTypesRecorder := httptest.NewRecorder()
-				fuelTypesAPIHandler(fuelTypesRecorder, fuelTypesRequest)
-				if fuelTypesRecorder.Code != http.StatusOK {
-					t.Errorf("fuel types handler returned status %d", fuelTypesRecorder.Code)
 					return
 				}
 			}
@@ -71,11 +62,6 @@ func TestConcurrentCacheUpdatesAndHandlers(t *testing.T) {
 	priceStationsMutex.Unlock()
 	if priceStationCount == 0 {
 		t.Fatal("expected price stations to remain populated after concurrent cache updates")
-	}
-
-	fuelTypes := getCachedFuelTypes()
-	if len(fuelTypes) == 0 {
-		t.Fatal("expected fuel types cache to remain populated after concurrent cache updates")
 	}
 }
 

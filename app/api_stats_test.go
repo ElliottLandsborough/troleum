@@ -68,10 +68,6 @@ func TestCollectMemoryStats(t *testing.T) {
 	priceStationsIndex = map[string]int{"s1": 0, "s2": 1}
 	priceStationsMutex.Unlock()
 
-	fuelTypesCacheMutex.Lock()
-	fuelTypesCache = []string{"E10", "E5", "B7"}
-	fuelTypesCacheMutex.Unlock()
-
 	stationPageCacheMu.Lock()
 	stationPageCache[1] = cachedStationPage{cachedPageMeta: cachedPageMeta{CreatedAt: now.Add(-30 * time.Minute)}}
 	stationPageCacheMu.Unlock()
@@ -98,9 +94,6 @@ func TestCollectMemoryStats(t *testing.T) {
 	}
 	if stats.StationLocationsCount != 3 {
 		t.Fatalf("expected station locations count to match the 3 stations, got %d", stats.StationLocationsCount)
-	}
-	if stats.FuelTypesCachedCount != 3 {
-		t.Fatalf("expected 3 cached fuel types, got %d", stats.FuelTypesCachedCount)
 	}
 	if stats.CachedStationPagesCount != 1 {
 		t.Fatalf("expected 1 cached station page, got %d", stats.CachedStationPagesCount)

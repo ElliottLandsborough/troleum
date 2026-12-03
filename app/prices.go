@@ -1,13 +1,10 @@
-// Price records from the prices feed, unit normalisation, and the cache of
-// known fuel types.
+// Price records from the prices feed, unit normalisation, and when a price is
+// out of date.
 package main
 
 import (
-	"context"
 	"log"
 	"math"
-	"slices"
-	"sync"
 	"time"
 )
 
@@ -93,63 +90,4 @@ func normalizePriceStationsFuelPrices(priceStationsList []PriceStation) (convert
 		station.FuelPrices = kept
 	}
 	return converted, dropped
-}
-
-// fuelTypesCache lists every fuel type seen in the price data. It is
-// refreshed every 5 minutes by continuousUpdateCachedFuelTypes.
-var (
-	fuelTypesCache      []string
-	fuelTypesCacheMutex sync.Mutex
-)
-
-// updateFuelTypesCache rebuilds the fuel types cache from the price store.
-func updateFuelTypesCache() {
-	priceStationsMutex.Lock()
-	priceStationsSnapshot := make([]PriceStation, len(priceStations))
-	copy(priceStationsSnapshot, priceStations)
-	priceStationsMutex.Unlock()
-
-	fuelTypeSet := make(map[string]struct{})
-	for _, station := range priceStationsSnapshot {
-		for _, price := range station.FuelPrices {
-			fuelTypeSet[price.FuelType] = struct{}{}
-		}
-	}
-
-	fuelTypes := make([]string, 0, len(fuelTypeSet))
-	for fuelType := range fuelTypeSet {
-		fuelTypes = append(fuelTypes, fuelType)
-	}
-	// Sorted so /api/fuel-types returns a stable order (map order is random).
-	slices.Sort(fuelTypes)
-	fuelTypeCount := len(fuelTypes)
-
-	fuelTypesCacheMutex.Lock()
-	fuelTypesCache = fuelTypes
-	fuelTypesCacheMutex.Unlock()
-	log.Printf("[CACHE] Updated fuel types cache with %d unique fuel types", fuelTypeCount)
-}
-
-// getCachedFuelTypes returns a copy of the cached fuel types, sorted.
-func getCachedFuelTypes() []string {
-	fuelTypesCacheMutex.Lock()
-	defer fuelTypesCacheMutex.Unlock()
-
-	return append([]string(nil), fuelTypesCache...) // Return a copy to prevent external modification
-}
-
-func continuousUpdateCachedFuelTypes(ctx context.Context) {
-	ticker := time.NewTicker(5 * time.Minute)
-	defer ticker.Stop()
-
-	for {
-		log.Println("[CACHE] Updating fuel types cache")
-		updateFuelTypesCache()
-		select {
-		case <-ctx.Done():
-			log.Println("[CACHE] Shutdown requested, stopping fuel types cache updater")
-			return
-		case <-ticker.C:
-		}
-	}
 }

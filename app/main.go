@@ -21,37 +21,35 @@ const govAPIPageRequestInterval = 3 * time.Second
 
 // startupSteps lists the steps main runs, so tests can replace them.
 type startupSteps struct {
-	signalNotify                    func(c chan<- os.Signal, sig ...os.Signal)
-	loadUKBoundary                  func()
-	hasUKGeofenceData               func() bool
-	initEnrichmentTimer             func(ctx context.Context)
-	loadPageFilesFromDisk           func()
-	loadConfig                      func() Config
-	startWebServer                  func(ctx context.Context) (*http.Server, error)
-	newOAuthClient                  func(tokenURL, clientID, clientSecret, scope string, govAPIEnabled bool) *OAuthClient
-	startGovAPIStatsLogger          func(ctx context.Context, client *OAuthClient, interval time.Duration)
-	runFeed                         func(f *feed, ctx context.Context, client *OAuthClient, rateLimiter *time.Ticker)
-	continuousUpdateCachedFuelTypes func(ctx context.Context)
-	retryWorker                     func(ctx context.Context, client *OAuthClient, rateLimiter *time.Ticker)
-	sleep                           func(d time.Duration)
-	logFatal                        func(v ...any)
+	signalNotify           func(c chan<- os.Signal, sig ...os.Signal)
+	loadUKBoundary         func()
+	hasUKGeofenceData      func() bool
+	initEnrichmentTimer    func(ctx context.Context)
+	loadPageFilesFromDisk  func()
+	loadConfig             func() Config
+	startWebServer         func(ctx context.Context) (*http.Server, error)
+	newOAuthClient         func(tokenURL, clientID, clientSecret, scope string, govAPIEnabled bool) *OAuthClient
+	startGovAPIStatsLogger func(ctx context.Context, client *OAuthClient, interval time.Duration)
+	runFeed                func(f *feed, ctx context.Context, client *OAuthClient, rateLimiter *time.Ticker)
+	retryWorker            func(ctx context.Context, client *OAuthClient, rateLimiter *time.Ticker)
+	sleep                  func(d time.Duration)
+	logFatal               func(v ...any)
 }
 
 var startup = startupSteps{
-	signalNotify:                    signal.Notify,
-	loadUKBoundary:                  loadUKBoundary,
-	hasUKGeofenceData:               hasUKGeofenceData,
-	initEnrichmentTimer:             initEnrichmentTimer,
-	loadPageFilesFromDisk:           loadPageFilesFromDisk,
-	loadConfig:                      loadConfig,
-	startWebServer:                  startWebServer,
-	newOAuthClient:                  newOAuthClient,
-	startGovAPIStatsLogger:          startGovAPIStatsLogger,
-	runFeed:                         (*feed).run,
-	continuousUpdateCachedFuelTypes: continuousUpdateCachedFuelTypes,
-	retryWorker:                     retryWorker,
-	sleep:                           time.Sleep,
-	logFatal:                        log.Fatal,
+	signalNotify:           signal.Notify,
+	loadUKBoundary:         loadUKBoundary,
+	hasUKGeofenceData:      hasUKGeofenceData,
+	initEnrichmentTimer:    initEnrichmentTimer,
+	loadPageFilesFromDisk:  loadPageFilesFromDisk,
+	loadConfig:             loadConfig,
+	startWebServer:         startWebServer,
+	newOAuthClient:         newOAuthClient,
+	startGovAPIStatsLogger: startGovAPIStatsLogger,
+	runFeed:                (*feed).run,
+	retryWorker:            retryWorker,
+	sleep:                  time.Sleep,
+	logFatal:               log.Fatal,
 }
 
 func main() {
@@ -93,9 +91,6 @@ func main() {
 		cfg.GovAPIEnabled,
 	)
 	setActiveOAuthClient(client)
-
-	// Start continuous fuel types cache updates in a goroutine
-	go startup.continuousUpdateCachedFuelTypes(ctx)
 
 	if cfg.GovAPIEnabled {
 		startup.startGovAPIStatsLogger(ctx, client, govAPIStatsLogInterval)

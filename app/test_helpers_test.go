@@ -117,10 +117,6 @@ func resetGlobalMemoryStateForTest() {
 	retryQueue.requests = nil
 	retryQueue.mu.Unlock()
 
-	fuelTypesCacheMutex.Lock()
-	fuelTypesCache = nil
-	fuelTypesCacheMutex.Unlock()
-
 	enrichmentTimerMutex.Lock()
 	enrichmentTimer = nil
 	enrichmentNextRunAt = time.Time{}

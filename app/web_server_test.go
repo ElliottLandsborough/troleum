@@ -250,10 +250,6 @@ func TestSetupWebServer(t *testing.T) {
 		}
 	}
 
-	fuelTypesCacheMutex.Lock()
-	fuelTypesCache = []string{"E10"}
-	fuelTypesCacheMutex.Unlock()
-
 	srv := setupWebServer()
 	if srv.Addr != "0.0.0.0:8080" {
 		t.Fatalf("unexpected server addr: %s", srv.Addr)
@@ -262,8 +258,15 @@ func TestSetupWebServer(t *testing.T) {
 		t.Fatalf("unexpected MaxHeaderBytes: %d", srv.MaxHeaderBytes)
 	}
 
+	// /api/fuel-types was removed: it now gets the site's 404 page.
+	removed := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(removed, httptest.NewRequest(http.MethodGet, "/api/fuel-types", nil))
+	if removed.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 from the removed /api/fuel-types, got %d", removed.Code)
+	}
+
 	w := httptest.NewRecorder()
-	srv.Handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/fuel-types", nil))
+	srv.Handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/stations", nil))
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 from api route, got %d", w.Code)
 	}

@@ -121,10 +121,6 @@ At most 100 open stations. Closed stations are never included.
 
 Each station has `id`, `name`, `lat`, `lng`, `address`, `distance`, `prices` (each with `fuel_type`, `price` in pence and, when known, `updated_at`), and when present `phone`, `phone_uri`, `motorway`, `supermarket`, `amenities` and `opening_hours`. `opening_hours.days` lists Monday to Sunday, each as `"24h"`, `"closed"`, `"HH:MM-HH:MM"` (`24:00` is midnight; a close before the open time is after midnight) or `""` if not known, plus `bank_holiday` when it differs from the usual hours.
 
-### `GET /api/fuel-types`
-
-Every fuel type in the current price data, sorted.
-
 ### `GET /api/stats`
 
 Health and operational stats: data freshness, store sizes (including closed stations, open stations without prices and prices over 30 days old), Fuel Finder API usage, how long the last cycle of each feed took, and memory. `health.status` is `warn`, with reasons, when data is stale or the API is failing often. `prod_stats_example.json` is an example response.

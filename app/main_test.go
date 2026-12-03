@@ -20,20 +20,19 @@ func stubStartup(t *testing.T) {
 	t.Cleanup(func() { startup, pageFilesEnabled = original, originalPageFilesEnabled })
 
 	startup = startupSteps{
-		signalNotify:                    func(c chan<- os.Signal, _ ...os.Signal) { c <- os.Interrupt },
-		loadUKBoundary:                  func() {},
-		hasUKGeofenceData:               func() bool { return true },
-		initEnrichmentTimer:             func(context.Context) {},
-		loadPageFilesFromDisk:           func() {},
-		loadConfig:                      func() Config { return Config{ClientID: "id", ClientSecret: "secret"} },
-		startWebServer:                  func(context.Context) (*http.Server, error) { return nil, nil },
-		newOAuthClient:                  func(string, string, string, string, bool) *OAuthClient { return &OAuthClient{} },
-		startGovAPIStatsLogger:          func(context.Context, *OAuthClient, time.Duration) {},
-		runFeed:                         func(*feed, context.Context, *OAuthClient, *time.Ticker) {},
-		continuousUpdateCachedFuelTypes: func(context.Context) {},
-		retryWorker:                     func(context.Context, *OAuthClient, *time.Ticker) {},
-		sleep:                           func(time.Duration) {},
-		logFatal:                        func(...any) { t.Fatal("logFatal should not be called in the success path") },
+		signalNotify:           func(c chan<- os.Signal, _ ...os.Signal) { c <- os.Interrupt },
+		loadUKBoundary:         func() {},
+		hasUKGeofenceData:      func() bool { return true },
+		initEnrichmentTimer:    func(context.Context) {},
+		loadPageFilesFromDisk:  func() {},
+		loadConfig:             func() Config { return Config{ClientID: "id", ClientSecret: "secret"} },
+		startWebServer:         func(context.Context) (*http.Server, error) { return nil, nil },
+		newOAuthClient:         func(string, string, string, string, bool) *OAuthClient { return &OAuthClient{} },
+		startGovAPIStatsLogger: func(context.Context, *OAuthClient, time.Duration) {},
+		runFeed:                func(*feed, context.Context, *OAuthClient, *time.Ticker) {},
+		retryWorker:            func(context.Context, *OAuthClient, *time.Ticker) {},
+		sleep:                  func(time.Duration) {},
+		logFatal:               func(...any) { t.Fatal("logFatal should not be called in the success path") },
 	}
 }
 

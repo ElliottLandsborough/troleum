@@ -46,7 +46,6 @@ type memoryInfo struct {
 	StationPriceEntriesCount          int    `json:"station_price_entries_count"`
 	StalePriceEntriesCount            int    `json:"stale_price_entries_count"` // not updated by the station for 30 days
 	StationLocationsCount             int    `json:"station_locations_count"`
-	FuelTypesCachedCount              int    `json:"fuel_types_cached_count"`
 	CachedStationPagesCount           int    `json:"cached_station_pages_count"`
 	CachedPricePagesCount             int    `json:"cached_price_pages_count"`
 	OldestCachedStationPageAgeSeconds int64  `json:"oldest_cached_station_page_age_seconds"`
@@ -176,10 +175,6 @@ func collectMemoryStats(now time.Time) memoryInfo {
 	}
 	priceStationsMutex.Unlock()
 
-	fuelTypesCacheMutex.Lock()
-	fuelTypesCount := len(fuelTypesCache)
-	fuelTypesCacheMutex.Unlock()
-
 	cachedStationPagesCount, oldestStationCachedAt := pageCacheSizeAndOldest(&stationPageCacheMu, stationPageCache)
 	cachedPricePagesCount, oldestPriceCachedAt := pageCacheSizeAndOldest(&pricePageCacheMu, pricePageCache)
 
@@ -196,7 +191,6 @@ func collectMemoryStats(now time.Time) memoryInfo {
 		StationPriceEntriesCount:          priceEntryCount,
 		StalePriceEntriesCount:            stalePriceCount,
 		StationLocationsCount:             stationsCount, // every station has a location; kept for /api/stats compatibility
-		FuelTypesCachedCount:              fuelTypesCount,
 		CachedStationPagesCount:           cachedStationPagesCount,
 		CachedPricePagesCount:             cachedPricePagesCount,
 		OldestCachedStationPageAgeSeconds: int64(oldestStationCachedAge.Seconds()),
