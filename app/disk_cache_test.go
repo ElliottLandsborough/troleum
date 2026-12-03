@@ -1,9 +1,13 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -297,5 +301,51 @@ func TestLoadPageFilesFromDiskLoadsOldestFirst(t *testing.T) {
 	defer priceStationsMutex.Unlock()
 	if got := priceStations[priceStationsIndex["s1"]].FuelPrices[0].Price; got != 150 {
 		t.Fatalf("expected the newer file's price 150, got %v", got)
+	}
+}
+
+// With PAGE_FILES_ENABLED off, nothing is loaded, written or deleted.
+func TestPageFilesDisabled(t *testing.T) {
+	resetGlobalMemoryStateForTest()
+	t.Cleanup(resetGlobalMemoryStateForTest)
+	withTempWorkingDir(t)
+	if _, err := writePageFile(testPricePageJSON, 1, "prices"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writePageFile(testPricePageJSON, 5, "prices"); err != nil {
+		t.Fatal(err)
+	}
+
+	pageFilesEnabled = false
+	t.Cleanup(func() { pageFilesEnabled = true })
+
+	loadPageFilesFromDisk()
+	pricePageCacheMu.Lock()
+	loaded := len(pricePageCache)
+	pricePageCacheMu.Unlock()
+	if loaded != 0 {
+		t.Fatalf("expected no pages loaded from disk, got %d", loaded)
+	}
+
+	clearPricePagesAbove(2)
+	if _, err := os.Stat(filepath.Join(pageFilesDir, pageFileName("prices", 5))); err != nil {
+		t.Fatalf("expected page files to be left alone, got %v", err)
+	}
+
+	client := testOAuthClientWithRoundTripper(roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(testPricePageJSON))}, nil
+	}))
+	rateLimiter := time.NewTicker(time.Millisecond)
+	defer rateLimiter.Stop()
+	if got := pricesFeed.fetchPageFromAPI(context.Background(), client, 3, rateLimiter); got != pageFetchContinue {
+		t.Fatalf("expected the page to be used from memory, got %v", got)
+	}
+	if !pricesFeed.retryPageFromAPI(client, 4) {
+		t.Fatal("expected the retry to succeed without saving")
+	}
+	for _, page := range []int{3, 4} {
+		if _, err := os.Stat(filepath.Join(pageFilesDir, pageFileName("prices", page))); !os.IsNotExist(err) {
+			t.Fatalf("expected no file for page %d, got %v", page, err)
+		}
 	}
 }

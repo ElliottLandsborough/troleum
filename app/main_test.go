@@ -15,8 +15,8 @@ import (
 // Tests then override the steps they care about.
 func stubStartup(t *testing.T) {
 	t.Helper()
-	original := startup
-	t.Cleanup(func() { startup = original })
+	original, originalPageFilesEnabled := startup, pageFilesEnabled
+	t.Cleanup(func() { startup, pageFilesEnabled = original, originalPageFilesEnabled })
 
 	startup = startupSteps{
 		signalNotify:                    func(c chan<- os.Signal, _ ...os.Signal) { c <- os.Interrupt },

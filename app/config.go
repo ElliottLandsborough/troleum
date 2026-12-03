@@ -11,14 +11,27 @@ type Config struct {
 	ClientID      string
 	ClientSecret  string
 	GovAPIEnabled bool
+	// PageFilesEnabled turns the on-disk page cache (json/*.json) on or off.
+	// Optional, default on.
+	PageFilesEnabled bool
 }
 
 func loadConfig() Config {
 	return Config{
-		ClientID:      mustEnv("OAUTH_CLIENT_ID"),
-		ClientSecret:  mustEnv("OAUTH_CLIENT_SECRET"),
-		GovAPIEnabled: parseBoolEnv(mustEnv("GOVAPI_ENABLED")),
+		ClientID:         mustEnv("OAUTH_CLIENT_ID"),
+		ClientSecret:     mustEnv("OAUTH_CLIENT_SECRET"),
+		GovAPIEnabled:    parseBoolEnv(mustEnv("GOVAPI_ENABLED")),
+		PageFilesEnabled: optionalBoolEnv("PAGE_FILES_ENABLED", true),
 	}
+}
+
+// optionalBoolEnv parses an optional boolean env var, returning def if unset.
+func optionalBoolEnv(key string, def bool) bool {
+	val := os.Getenv(key)
+	if strings.TrimSpace(val) == "" {
+		return def
+	}
+	return parseBoolEnv(val)
 }
 
 // mustEnv ensures an environment variable is set

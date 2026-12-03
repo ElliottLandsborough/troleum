@@ -63,3 +63,16 @@ func TestParseBoolEnvInvalidFatal(t *testing.T) {
 		t.Fatalf("expected the process to exit with an error, got %v", err)
 	}
 }
+
+func TestPageFilesEnabledConfig(t *testing.T) {
+	t.Setenv("OAUTH_CLIENT_ID", "id")
+	t.Setenv("OAUTH_CLIENT_SECRET", "secret")
+	t.Setenv("GOVAPI_ENABLED", "0")
+
+	for value, want := range map[string]bool{"": true, "1": true, "0": false, " off\r": false} {
+		t.Setenv("PAGE_FILES_ENABLED", value)
+		if got := loadConfig().PageFilesEnabled; got != want {
+			t.Fatalf("PAGE_FILES_ENABLED=%q: expected %v, got %v", value, want, got)
+		}
+	}
+}

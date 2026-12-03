@@ -47,6 +47,10 @@ Required environment variables:
 - `OAUTH_CLIENT_ID`
 - `OAUTH_CLIENT_SECRET`
 
+Optional:
+
+- `PAGE_FILES_ENABLED` (default `1`): set to `0` to keep fetched pages in memory only, without saving them to `json/` or loading them at startup. Production deploys set it to `0`.
+
 ### Run Locally
 
 ```bash

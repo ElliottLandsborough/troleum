@@ -415,6 +415,9 @@ func (f *feed) fetchPageFromAPI(ctx context.Context, client *OAuthClient, pageNu
 	}
 
 	// Save the page to JSON so startup can reload cached responses into memory.
+	if !pageFilesEnabled {
+		return pageFetchContinue
+	}
 	if filePath, err := writePageFile(bodyString, pageNum, f.name); err != nil {
 		f.logf("Error saving JSON file for page %d: %v", pageNum, err)
 	} else {
@@ -512,6 +515,9 @@ func (f *feed) retryPageFromAPI(client *OAuthClient, pageNum int) bool {
 	logf("Page %d contains %d node_id occurrences", pageNum, nodeIDCount)
 	if !f.pages.save(pageNum, bodyString, nodeIDCount) {
 		logf("Page %d did not decode as a %s page, dropping retry without saving", pageNum, f.name)
+		return true
+	}
+	if !pageFilesEnabled {
 		return true
 	}
 

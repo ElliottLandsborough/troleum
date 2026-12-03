@@ -16,6 +16,11 @@ import (
 // pageFilesDir holds the page files, relative to the working directory.
 const pageFilesDir = "json"
 
+// pageFilesEnabled turns the on-disk page cache on or off (PAGE_FILES_ENABLED).
+// When off, pages are kept in memory only: nothing is written, deleted or
+// loaded at startup.
+var pageFilesEnabled = true
+
 func pageFileName(feedName string, pageNum int) string {
 	return fmt.Sprintf("%s_page_%d.json", feedName, pageNum)
 }
@@ -35,7 +40,7 @@ func parsePageFileName(name, feedName string) (pageNum int, ok bool, err error) 
 // deletePageFilesAbove removes feedName's page files numbered above
 // lastValidPage, so pages the API no longer has are not reloaded at startup.
 func deletePageFilesAbove(feedName string, lastValidPage int) {
-	if lastValidPage < 1 {
+	if !pageFilesEnabled || lastValidPage < 1 {
 		return
 	}
 	entries, err := os.ReadDir(pageFilesDir)
@@ -112,6 +117,10 @@ func writePageFile(body string, pageNum int, feedName string) (string, error) {
 // into memory on startup, oldest file first, so if a station is on more than
 // one page the most recently written copy wins (also at later enrichments).
 func loadPageFilesFromDisk() {
+	if !pageFilesEnabled {
+		log.Printf("[STARTUP] PAGE_FILES_ENABLED is off: not loading page files, starting with an empty cache")
+		return
+	}
 	entries, err := os.ReadDir(pageFilesDir)
 	if err != nil {
 		log.Printf("[STARTUP] Error reading %s directory: %v", pageFilesDir, err)

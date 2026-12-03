@@ -73,10 +73,11 @@ func main() {
 	// Initialize enrichment timer BEFORE starting fetchers
 	startup.initEnrichmentTimer(ctx)
 
+	cfg := startup.loadConfig()
+	pageFilesEnabled = cfg.PageFilesEnabled
+
 	// enrich memory from json files on startup
 	startup.loadPageFilesFromDisk()
-
-	cfg := startup.loadConfig()
 
 	// Start web server for saved pages
 	startup.startWebServer(ctx)
