@@ -1,6 +1,6 @@
 // Tests for the station details logic in static/main.js: opening hours, price
 // age, price ranking and HTML escaping. Run with `make test-js` or
-// `node --test tests/frontend/` (Node 22 or later, no packages needed).
+// `node --test 'tests/frontend/*.test.mjs'` (Node 22 or later, no packages needed).
 //
 // main.js is a browser script, not a module, so it is run in a sandbox with
 // just enough of window and document stubbed for it to load. Google Maps is

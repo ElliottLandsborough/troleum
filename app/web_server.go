@@ -198,6 +198,7 @@ func setupWebServer() *http.Server {
 	// ?lat=...&lng=... sorts stations by distance to that location.
 	// ?bbox=minLat,minLng,maxLat,maxLng filters stations to a bounding box.
 	// ?fuel_type=E10 applies an exact fuel-type filter.
+	// ?exclude_motorway=true leaves out motorway services.
 	mux.Handle("/api/stations", noStore(http.HandlerFunc(stationsAPIHandler)))
 
 	// Get the current cached fuel type list.
@@ -211,11 +212,11 @@ func setupWebServer() *http.Server {
 	// ----------------------
 	mux.HandleFunc("/", rootHandler)
 
-	// /main.css and /main.js are the new paths for the built assets, so we can serve them directly from the static directory with caching
+	// Frontend files, cached (see cacheAssets).
 	mux.Handle("/main.css", serveCachedFile("static/main.css"))
 	mux.Handle("/main.js", serveCachedFile("static/main.js"))
 
-	// /preview.png is the new path for the social media preview image, so we can serve it directly from the static directory with caching
+	// Social media preview image and sitemap.
 	mux.Handle("/preview.png", serveCachedFile("static/preview.png"))
 	mux.Handle("/sitemap.xml", serveCachedFile("static/sitemap.xml"))
 

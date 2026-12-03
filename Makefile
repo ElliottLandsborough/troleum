@@ -127,7 +127,7 @@ test:
 	go test ./app -count=1 -race
 
 test-js:
-	node --test tests/frontend/
+	node --test 'tests/frontend/*.test.mjs'
 
 clean: stop
 	docker rmi -f $(IMAGE_NAME) >/dev/null 2>&1 || true

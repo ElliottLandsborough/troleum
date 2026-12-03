@@ -64,4 +64,4 @@ jobs:
           persist-credentials: false
 
       - name: Run frontend tests
-        run: node --test tests/frontend/
+        run: node --test 'tests/frontend/*.test.mjs'
