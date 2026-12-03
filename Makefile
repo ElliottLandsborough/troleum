@@ -39,10 +39,13 @@ REMOTE_EXTRA_RUN_ARGS ?=
 # host user maps to root, so the json volume must be owned by this uid (via
 # podman unshare) for the app to save page files.
 CONTAINER_UID ?= 65532
-# Production keeps pages in memory only (no json/*.json page files).
-REMOTE_PAGE_FILES_ENABLED ?= 0
-# The json volume is only created, made writable and mounted when page files
-# are on, so a production container has no writable persistent path.
+# Production saves fetched pages to $(REMOTE_JSON_DIR) and loads them at
+# startup, so a deploy or restart serves the last data straight away instead
+# of an empty map until both feeds have been fetched (about 2 minutes).
+REMOTE_PAGE_FILES_ENABLED ?= 1
+# The json volume is only created, made writable (by the container's user
+# only) and mounted when page files are on; with them off, a production
+# container has no writable persistent path.
 ifneq ($(filter 1 true yes on,$(shell echo '$(strip $(REMOTE_PAGE_FILES_ENABLED))' | tr A-Z a-z)),)
 REMOTE_JSON_MKDIR = $(REMOTE_JSON_DIR)
 REMOTE_JSON_PREPARE = ssh $(REMOTE_CONN) "$(REMOTE_ENGINE) unshare chown -R $(CONTAINER_UID):$(CONTAINER_UID) $(REMOTE_JSON_DIR) && $(REMOTE_ENGINE) unshare chmod 700 $(REMOTE_JSON_DIR)"
@@ -54,10 +57,17 @@ REMOTE_JSON_VOLUME =
 endif
 
 GOAMD64 ?= v3
-ASSET_VERSION ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)-$(shell date +%Y%m%d%H%M%S)
+# Worked out once per make run (:=), so the image build and the deploy check
+# see the same version.
+ifndef ASSET_VERSION
+ASSET_VERSION := $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)-$(shell date +%Y%m%d%H%M%S)
+endif
+# The public site, checked after each deploy (verify-remote).
+REMOTE_PUBLIC_URL ?= https://troleum.org
+VERIFY_TIMEOUT ?= 240
 
 .PHONY: help build run run-local-data stop restart logs logs-app open clean test test-js rebuildrun \
-	build-remote-image save-image send-image send-prod-env run-remote deploy-to-production deploy-testing-to-production delete-local-image-tar remote-logs
+	build-remote-image save-image send-image send-prod-env run-remote deploy-to-production deploy-testing-to-production delete-local-image-tar remote-logs verify-remote
 
 help:
 	@echo "Available targets:"
@@ -77,7 +87,8 @@ help:
 	@echo "  make send-image           - upload the image tar to the remote host"
 	@echo "  make send-prod-env        - upload the selected remote env file to the remote host"
 	@echo "  make run-remote           - load and run the container on the remote host with podman"
-	@echo "  make deploy-to-production - test, build, ship, and run on the remote host"
+	@echo "  make deploy-to-production - test, build, ship, run on the remote host, and check the site is healthy"
+	@echo "  make verify-remote        - check $(REMOTE_PUBLIC_URL) is up and healthy"
 	@echo "  make deploy-testing-to-production - deploy to the production host using $(LOCAL_ENV_FILE) instead of .env.prod"
 	@echo "  make remote-logs          - follow remote container logs"
 	@echo ""
@@ -182,7 +193,15 @@ run-remote:
 	ssh $(REMOTE_CONN) 'set -euo pipefail; $(REMOTE_SYSTEMD_ENV); mkdir -p ~/.config/systemd/user; $(REMOTE_ENGINE) generate systemd --name $(REMOTE_CONTAINER_NAME) --files --new; mv -f $(REMOTE_SERVICE) ~/.config/systemd/user/; systemctl --user daemon-reload; systemctl --user enable --now $(REMOTE_SERVICE)'
 	ssh $(REMOTE_CONN) "rm -f $(REMOTE_BASE_DIR)/$(REMOTE_IMAGE_TAR)"
 
-deploy-to-production: test save-image send-image send-prod-env run-remote delete-local-image-tar
+deploy-to-production: test save-image send-image send-prod-env run-remote delete-local-image-tar verify-remote
+
+# Waits for the public site to serve this deploy's asset version with a
+# healthy /api/stats, and fails the deploy if it does not within
+# VERIFY_TIMEOUT seconds. Run on its own (make verify-remote) it only checks
+# the site is healthy, as a fresh make has a new ASSET_VERSION.
+verify-remote:
+	scripts/check_site.sh --url $(REMOTE_PUBLIC_URL) --timeout $(VERIFY_TIMEOUT) \
+		$(if $(filter verify-remote,$(MAKECMDGOALS)),,--version $(ASSET_VERSION))
 
 deploy-testing-to-production:
 	$(MAKE) deploy-to-production REMOTE_ENV_MODE=testing REMOTE_ENV_FILE_LOCAL=$(LOCAL_ENV_FILE)

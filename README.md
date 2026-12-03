@@ -27,7 +27,7 @@ The data comes from the UK government [Fuel Finder](https://www.gov.uk/governmen
 - Fetched pages are held in memory. Once an hour the station and price stores are rebuilt from them, which also drops stations that are no longer in the feed.
 - Station coordinates are checked against a UK outline (`app/uk_land_osm.json`). Coordinates with the latitude and longitude swapped, or a sign flipped, are corrected; stations still outside the UK are dropped.
 - The browser asks `/api/stations` for the stations in the visible map area. The server returns at most 100, spread across the view and preferring the cheapest up-to-date price for the selected fuel.
-- Page files: with `PAGE_FILES_ENABLED` on, fetched pages are also saved to `json/` and loaded at startup, so a restart has data before the first fetch. Production keeps pages in memory only.
+- Page files: with `PAGE_FILES_ENABLED` on, fetched pages are also saved to `json/` and loaded at startup, so a restart has data before the first fetch. Production does this too, in `~/troleum/json` on the host.
 
 ## Stack
 
@@ -135,13 +135,19 @@ This runs the Go tests, then:
 
 1. Builds the production image for `linux/amd64` (with `GOAMD64=v3`), stamping a new asset version into `index.html`.
 2. Copies the image and `.env.prod` (as `.env`, mode 600) to `deploy@golf4deploy:~/troleum`.
-3. Loads the image and replaces the `troleum_app` container on the host with Podman, then runs it as a systemd user service (`container-troleum_app.service`).
+3. Stops the systemd user service (`container-troleum_app.service`), loads the image and replaces the `troleum_app` container with Podman, then sets the service up again so it restarts the container if it stops.
 4. Deletes the image tar locally and on the host.
+5. Waits up to 4 minutes for https://troleum.org to serve the new asset version with a healthy `/api/stats`, and fails the deploy if it does not (`make verify-remote`).
 
-The container runs read-only as a non-root user, with a 96 MB memory limit, `GOMEMLIMIT=72MiB` and no swap, and with page files off. The host settings (`REMOTE_HOST`, `REMOTE_SSH_USER`, `REMOTE_PAGE_FILES_ENABLED`, `MEMORY_LIMIT` and others) are Makefile variables and can be overridden, e.g. `make deploy-to-production REMOTE_HOST=other-host`. `make help` lists the targets and settings.
+The container runs read-only as a non-root user, with a 96 MB memory limit, `GOMEMLIMIT=72MiB` and no swap. Its one writable path is the page files folder, `~/troleum/json` on the host, owned by the container's user and mounted at `/app/json`; a restart loads the last pages from it, so the map is never empty while the feeds are fetched again. The host settings (`REMOTE_HOST`, `REMOTE_SSH_USER`, `REMOTE_PAGE_FILES_ENABLED`, `MEMORY_LIMIT` and others) are Makefile variables and can be overridden, e.g. `make deploy-to-production REMOTE_HOST=other-host`. `make help` lists the targets and settings.
 
 - `make deploy-testing-to-production` deploys with your local `.env` instead of `.env.prod`.
 - `make remote-logs` follows the production logs.
+- `make verify-remote` checks the live site is up and healthy.
+
+### Monitoring
+
+`.github/workflows/health.yml` runs `scripts/check_site.sh` every 15 minutes. It fails if https://troleum.org or `/api/stats` does not load, health is not `ok`, or no stations or prices are loaded, retrying for 4 minutes first so a deploy in progress does not count. GitHub emails a failed scheduled run to whoever last changed its schedule. It also pauses schedules after 60 days without activity in the repository; re-enable it from the Actions tab if that happens. It can be run by hand from the Actions tab too.
 
 ### Caching
 
@@ -168,3 +174,4 @@ Cloudflare's Browser Cache TTL should be set to "Respect Existing Headers" so it
 - `Dockerfile`, `Makefile`: image build, local runs and deploys
 - `load_env.sh`: exports `.env` into your shell for `go run`
 - `scripts/freshen_page_files.py`: moves the saved prices in `json/` to recent times (`make run-local-data`)
+- `scripts/check_site.sh`: checks the live site is up and healthy (after deploys, and every 15 minutes in GitHub Actions)
