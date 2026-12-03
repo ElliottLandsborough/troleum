@@ -37,6 +37,17 @@ REMOTE_EXTRA_RUN_ARGS ?=
 CONTAINER_UID ?= 65532
 # Production keeps pages in memory only (no json/*.json page files).
 REMOTE_PAGE_FILES_ENABLED ?= 0
+# The json volume is only created, made writable and mounted when page files
+# are on, so a production container has no writable persistent path.
+ifneq ($(filter 1 true yes on,$(shell echo '$(strip $(REMOTE_PAGE_FILES_ENABLED))' | tr A-Z a-z)),)
+REMOTE_JSON_MKDIR = $(REMOTE_JSON_DIR)
+REMOTE_JSON_PREPARE = ssh $(REMOTE_CONN) "$(REMOTE_ENGINE) unshare chown -R $(CONTAINER_UID):$(CONTAINER_UID) $(REMOTE_JSON_DIR) && $(REMOTE_ENGINE) unshare chmod 700 $(REMOTE_JSON_DIR)"
+REMOTE_JSON_VOLUME = -v $(REMOTE_JSON_DIR):/app/json:Z
+else
+REMOTE_JSON_MKDIR =
+REMOTE_JSON_PREPARE = @echo "PAGE_FILES_ENABLED is off: not mounting $(REMOTE_JSON_DIR)"
+REMOTE_JSON_VOLUME =
+endif
 
 GOAMD64 ?= v3
 ASSET_VERSION ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)-$(shell date +%Y%m%d%H%M%S)
@@ -127,7 +138,7 @@ save-image: build-remote-image
 	docker save $(REMOTE_IMAGE_NAME) -o $(REMOTE_IMAGE_TAR)
 
 send-image:
-	ssh $(REMOTE_CONN) "mkdir -p $(REMOTE_BASE_DIR) $(REMOTE_JSON_DIR) && chmod 700 $(REMOTE_BASE_DIR)"
+	ssh $(REMOTE_CONN) "mkdir -p $(REMOTE_BASE_DIR) $(REMOTE_JSON_MKDIR) && chmod 700 $(REMOTE_BASE_DIR)"
 	scp $(REMOTE_IMAGE_TAR) $(REMOTE_CONN):$(REMOTE_BASE_DIR)/$(REMOTE_IMAGE_TAR)
 
 send-prod-env:
@@ -139,8 +150,8 @@ send-prod-env:
 run-remote:
 	ssh $(REMOTE_CONN) "$(REMOTE_ENGINE) load -i $(REMOTE_BASE_DIR)/$(REMOTE_IMAGE_TAR)"
 	ssh $(REMOTE_CONN) "$(REMOTE_ENGINE) rm -f $(REMOTE_CONTAINER_NAME) >/dev/null 2>&1 || true"
-	ssh $(REMOTE_CONN) "$(REMOTE_ENGINE) unshare chown -R $(CONTAINER_UID):$(CONTAINER_UID) $(REMOTE_JSON_DIR) && $(REMOTE_ENGINE) unshare chmod 700 $(REMOTE_JSON_DIR)"
-	ssh $(REMOTE_CONN) "$(REMOTE_ENGINE) run -d --restart unless-stopped --read-only --tmpfs $(REMOTE_TMPFS) --platform $(REMOTE_PLATFORM) -p $(REMOTE_HOST_PORT):$(REMOTE_CONTAINER_PORT) -v $(REMOTE_JSON_DIR):/app/json:Z --env-file $(REMOTE_BASE_DIR)/$(REMOTE_ENV_FILE_REMOTE) $(MEMORY_RUN_ARGS) -e PAGE_FILES_ENABLED=$(REMOTE_PAGE_FILES_ENABLED) $(REMOTE_EXTRA_RUN_ARGS) --name $(REMOTE_CONTAINER_NAME) $(REMOTE_IMAGE_NAME)"
+	$(REMOTE_JSON_PREPARE)
+	ssh $(REMOTE_CONN) "$(REMOTE_ENGINE) run -d --restart unless-stopped --read-only --tmpfs $(REMOTE_TMPFS) --platform $(REMOTE_PLATFORM) -p $(REMOTE_HOST_PORT):$(REMOTE_CONTAINER_PORT) $(REMOTE_JSON_VOLUME) --env-file $(REMOTE_BASE_DIR)/$(REMOTE_ENV_FILE_REMOTE) $(MEMORY_RUN_ARGS) -e PAGE_FILES_ENABLED=$(REMOTE_PAGE_FILES_ENABLED) $(REMOTE_EXTRA_RUN_ARGS) --name $(REMOTE_CONTAINER_NAME) $(REMOTE_IMAGE_NAME)"
 	ssh $(REMOTE_CONN) 'set -euo pipefail; uid=$$(id -u); export XDG_RUNTIME_DIR="/run/user/$$uid"; export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$$uid/bus"; mkdir -p ~/.config/systemd/user; $(REMOTE_ENGINE) generate systemd --name $(REMOTE_CONTAINER_NAME) --files --new; mv -f container-$(REMOTE_CONTAINER_NAME).service ~/.config/systemd/user/; systemctl --user daemon-reload; systemctl --user enable --now container-$(REMOTE_CONTAINER_NAME).service'
 	ssh $(REMOTE_CONN) "rm -f $(REMOTE_BASE_DIR)/$(REMOTE_IMAGE_TAR)"
 
