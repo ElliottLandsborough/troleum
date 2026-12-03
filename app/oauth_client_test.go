@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -465,5 +468,81 @@ func TestRecordGovAPIRequestStartInitializesStartedAt(t *testing.T) {
 	}
 	if snapshot.InFlight != 1 || snapshot.PeakInFlight != 1 {
 		t.Fatalf("expected in-flight/peak both 1, got in_flight=%d peak=%d", snapshot.InFlight, snapshot.PeakInFlight)
+	}
+}
+
+// The Fuel Finder API allows one concurrent request per client: concurrent
+// callers (and the token request they trigger) must be serialised, and each
+// body must still be readable after the slot is released.
+func TestOAuthClientSendsOneRequestAtATime(t *testing.T) {
+	var inFlight, maxInFlight atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := inFlight.Add(1)
+		defer inFlight.Add(-1)
+		for {
+			m := maxInFlight.Load()
+			if n <= m || maxInFlight.CompareAndSwap(m, n) {
+				break
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+		if r.URL.Path == "/token" {
+			_, _ = w.Write([]byte(`{"success":true,"data":{"access_token":"tok","expires_in":3600}}`))
+			return
+		}
+		_, _ = w.Write([]byte("page " + r.URL.Query().Get("n")))
+	}))
+	defer server.Close()
+
+	client := newOAuthClient(server.URL+"/token", "id", "secret", "scope", true)
+
+	const callers = 5
+	var wg sync.WaitGroup
+	errs := make(chan error, callers)
+	for i := range callers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/page?n=%d", server.URL, i), nil)
+			resp, err := client.Do(req)
+			if err != nil {
+				errs <- err
+				return
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				errs <- err
+				return
+			}
+			if want := fmt.Sprintf("page %d", i); string(body) != want {
+				errs <- fmt.Errorf("got body %q, want %q", body, want)
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
+
+	if got := maxInFlight.Load(); got != 1 {
+		t.Fatalf("expected at most 1 concurrent request at the server, got %d", got)
+	}
+	if peak := client.snapshotGovAPIStats().PeakInFlight; peak != 1 {
+		t.Fatalf("expected peak in-flight stat of 1, got %d", peak)
+	}
+}
+
+func TestOAuthClientSendGivesUpWaitingWhenContextCanceled(t *testing.T) {
+	client := newOAuthClient("http://unused", "id", "secret", "scope", true)
+	client.requestSlotOnce.Do(func() { client.requestSlot = make(chan struct{}, 1) })
+	client.requestSlot <- struct{}{} // another request is in flight
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://unused/page", nil)
+	if _, err := client.send(req); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
 	}
 }

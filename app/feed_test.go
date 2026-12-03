@@ -304,7 +304,7 @@ func TestFeedRunBacksOffAfterRepeatedFailures(t *testing.T) {
 		if len(backoffs) != len(want) || backoffs[0] != want[0] || backoffs[1] != want[1] {
 			t.Fatalf("expected backoffs %v after failures 3 and 4 (and none after the success resets the count), got %v", want, backoffs)
 		}
-		if f.retryPauseRemaining() <= 0 {
+		if f.backoffRemaining() <= 0 {
 			t.Fatal("expected retries to be paused while the feed is backing off")
 		}
 	})

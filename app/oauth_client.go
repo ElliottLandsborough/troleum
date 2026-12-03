@@ -52,9 +52,18 @@ type OAuthClient struct {
 	statsPeakInFlight  int
 
 	govAPIEnabled bool
+
+	// requestSlot holds one token while a request to the gov API is in
+	// flight, because the API allows only one concurrent request per client.
+	requestSlot     chan struct{}
+	requestSlotOnce sync.Once
 }
 
 const tokenEarlyRefreshWindow = 10 * time.Minute
+
+// govAPIRateLimitPerMinute is the Fuel Finder live API limit per client. The
+// API also allows only one concurrent request per client (see send).
+const govAPIRateLimitPerMinute = 100.0
 
 type govAPIStatsSnapshot struct {
 	StartedAt     time.Time
@@ -201,17 +210,18 @@ func startGovAPIStatsLogger(ctx context.Context, client *OAuthClient, interval t
 					lifetimeRPM = float64(snapshot.TotalRequests) / lifetimeDuration.Minutes()
 				}
 
-				percentOfLimit := (intervalRPM / 30.0) * 100.0
+				percentOfLimit := (intervalRPM / govAPIRateLimitPerMinute) * 100.0
 				if percentOfLimit < 0 {
 					percentOfLimit = 0
 				}
 
 				log.Printf(
-					"[RATE] Gov API usage over last %v: %d request(s), avg %.2f req/min (%.1f%% of 30 req/min limit), lifetime avg %.2f req/min, in_flight=%d peak_in_flight=%d, responses 2xx=%d 4xx=%d 5xx=%d net_err=%d 401=%d 403=%d",
+					"[RATE] Gov API usage over last %v: %d request(s), avg %.2f req/min (%.1f%% of %.0f req/min limit), lifetime avg %.2f req/min, in_flight=%d peak_in_flight=%d, responses 2xx=%d 4xx=%d 5xx=%d net_err=%d 401=%d 403=%d",
 					intervalDuration.Round(time.Second),
 					intervalRequests,
 					intervalRPM,
 					percentOfLimit,
+					govAPIRateLimitPerMinute,
 					lifetimeRPM,
 					snapshot.InFlight,
 					snapshot.PeakInFlight,
@@ -246,13 +256,10 @@ func (c *OAuthClient) Do(req *http.Request) (*http.Response, error) {
 	}
 
 	req.Header.Set("Authorization", "Bearer "+token)
-	c.recordGovAPIRequestStart()
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.send(req)
 	if err != nil {
-		c.recordGovAPIRequestResult(0, err)
 		return nil, err
 	}
-	c.recordGovAPIRequestResult(resp.StatusCode, nil)
 
 	if resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
 		return resp, nil
@@ -270,20 +277,46 @@ func (c *OAuthClient) Do(req *http.Request) (*http.Response, error) {
 	retryReq := req.Clone(req.Context())
 	retryReq.Header.Set("Authorization", "Bearer "+refreshedToken)
 
-	c.recordGovAPIRequestStart()
-	retryResp, retryErr := c.httpClient.Do(retryReq)
+	retryResp, retryErr := c.send(retryReq)
 	if retryErr != nil {
-		c.recordGovAPIRequestResult(0, retryErr)
 		log.Printf("[AUTH] Retry after forced refresh failed for %s %s: %v", req.Method, req.URL.String(), retryErr)
 		return nil, retryErr
 	}
-	c.recordGovAPIRequestResult(retryResp.StatusCode, nil)
-
 	if retryResp.StatusCode == http.StatusUnauthorized {
 		log.Printf("[AUTH] Retry after forced refresh still returned 401 for %s %s", req.Method, req.URL.String())
 	}
 
 	return retryResp, nil
+}
+
+// send makes one HTTP request to the gov API, holding the client's single
+// request slot until the response body has been fully read, so that page
+// fetches, token requests and 401 retries never overlap. The returned
+// response's body is an in-memory copy.
+func (c *OAuthClient) send(req *http.Request) (*http.Response, error) {
+	c.requestSlotOnce.Do(func() { c.requestSlot = make(chan struct{}, 1) })
+	select {
+	case c.requestSlot <- struct{}{}:
+	case <-req.Context().Done():
+		return nil, req.Context().Err()
+	}
+	defer func() { <-c.requestSlot }()
+
+	c.recordGovAPIRequestStart()
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		c.recordGovAPIRequestResult(0, err)
+		return nil, err
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		c.recordGovAPIRequestResult(0, err)
+		return nil, fmt.Errorf("reading response body: %w", err)
+	}
+	c.recordGovAPIRequestResult(resp.StatusCode, nil)
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	return resp, nil
 }
 
 // getValidToken returns a cached token, refreshing it when it is close to
@@ -364,14 +397,11 @@ func (c *OAuthClient) requestToken(form url.Values) error {
 
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	c.recordGovAPIRequestStart()
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.send(req)
 	if err != nil {
-		c.recordGovAPIRequestResult(0, err)
 		log.Printf("[AUTH] Token endpoint request failed (grant_type=%s): %v", grantType, err)
 		return err
 	}
-	c.recordGovAPIRequestResult(resp.StatusCode, nil)
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {

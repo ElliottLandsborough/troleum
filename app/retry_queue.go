@@ -51,11 +51,18 @@ func (rq *RetryQueue) add(pageNum int, f *feed) {
 	log.Printf("[RETRY] Added %s page %d to retry queue", f.label, pageNum)
 }
 
-// requeue puts a request taken from the queue back at the end.
+// requeue puts a request taken from the queue back at the end, unless the
+// feed queued the same page again while the request was out.
 func (rq *RetryQueue) requeue(req RetryRequest) {
 	rq.mu.Lock()
+	defer rq.mu.Unlock()
+
+	for _, existing := range rq.requests {
+		if existing.PageNum == req.PageNum && existing.Feed == req.Feed {
+			return
+		}
+	}
 	rq.requests = append(rq.requests, req)
-	rq.mu.Unlock()
 }
 
 // next removes and returns the oldest request.
@@ -97,10 +104,10 @@ func retryWorker(ctx context.Context, client *OAuthClient, rateLimiter *time.Tic
 		}
 		f := req.Feed
 
-		// Retries wait while the feed is in its cycle cooldown or backing off
-		// after failures, so they don't add load during an outage.
-		if waitTime := f.retryPauseRemaining(); waitTime > 0 {
-			log.Printf("[RETRY] Postponing %s page %d retry, feed paused for another %v (cooldown or failure backoff)", f.label, req.PageNum, waitTime.Round(time.Second))
+		// Retries wait while the feed is backing off after failures, so they
+		// don't add load during an outage.
+		if waitTime := f.backoffRemaining(); waitTime > 0 {
+			log.Printf("[RETRY] Postponing %s page %d retry, feed backing off for another %v", f.label, req.PageNum, waitTime.Round(time.Second))
 			retryQueue.requeue(req)
 			continue
 		}

@@ -152,8 +152,11 @@ func TestCollectGovAPIStatsAvailable(t *testing.T) {
 	if stats.AvgRequestsPerMinute < 2.99 || stats.AvgRequestsPerMinute > 3.01 {
 		t.Fatalf("expected avg requests/min around 3.0, got %.4f", stats.AvgRequestsPerMinute)
 	}
-	if stats.PercentOf30RPMLimit < 9.9 || stats.PercentOf30RPMLimit > 10.1 {
-		t.Fatalf("expected ~10%% of 30 rpm limit, got %.4f", stats.PercentOf30RPMLimit)
+	if stats.RateLimitPerMinute != 100 {
+		t.Fatalf("expected rate limit 100/min, got %.1f", stats.RateLimitPerMinute)
+	}
+	if stats.PercentOfRateLimit < 2.99 || stats.PercentOfRateLimit > 3.01 {
+		t.Fatalf("expected ~3%% of the 100 rpm limit, got %.4f", stats.PercentOfRateLimit)
 	}
 }
 

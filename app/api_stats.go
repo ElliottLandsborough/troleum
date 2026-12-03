@@ -65,7 +65,8 @@ type govAPIInfo struct {
 	InFlightRequests     int     `json:"in_flight_requests"`
 	PeakInFlightRequests int     `json:"peak_in_flight_requests"`
 	AvgRequestsPerMinute float64 `json:"avg_requests_per_minute"`
-	PercentOf30RPMLimit  float64 `json:"percent_of_30_rpm_limit"`
+	RateLimitPerMinute   float64 `json:"rate_limit_per_minute"`
+	PercentOfRateLimit   float64 `json:"percent_of_rate_limit"`
 }
 
 type timersInfo struct {
@@ -235,7 +236,7 @@ func collectGovAPIStats(now time.Time) govAPIInfo {
 		avgRPM = float64(snapshot.TotalRequests) / lifetime.Minutes()
 	}
 
-	percent := (avgRPM / 30.0) * 100.0
+	percent := (avgRPM / govAPIRateLimitPerMinute) * 100.0
 	if percent < 0 {
 		percent = 0
 	}
@@ -253,7 +254,8 @@ func collectGovAPIStats(now time.Time) govAPIInfo {
 		InFlightRequests:     snapshot.InFlight,
 		PeakInFlightRequests: snapshot.PeakInFlight,
 		AvgRequestsPerMinute: avgRPM,
-		PercentOf30RPMLimit:  percent,
+		RateLimitPerMinute:   govAPIRateLimitPerMinute,
+		PercentOfRateLimit:   percent,
 	}
 }
 

@@ -25,6 +25,17 @@ func testOAuthClientWithRoundTripper(rt http.RoundTripper) *OAuthClient {
 	return client
 }
 
+func TestRetryQueueRequeueSkipsDuplicate(t *testing.T) {
+	rq := &RetryQueue{}
+	rq.add(4, pricesFeed)
+	req, _ := rq.next()
+	rq.add(4, pricesFeed) // the feed queued the page again meanwhile
+	rq.requeue(req)
+	if rq.size() != 1 {
+		t.Fatalf("expected one queued request, got %d", rq.size())
+	}
+}
+
 func TestRetryQueueAddNextHasRequests(t *testing.T) {
 	rq := &RetryQueue{requests: make([]RetryRequest, 0)}
 	if rq.hasRequests() {
@@ -162,23 +173,20 @@ func TestRetryFetchPagesSuccessStoresCachedPages(t *testing.T) {
 	}
 }
 
-func TestRetryWorkerRequeuesWhenCycleLimitApplies(t *testing.T) {
+// A retry postponed because its feed is backing off is not counted as an
+// attempt.
+func TestRetryWorkerPostponeKeepsAttemptCount(t *testing.T) {
+	stubFeed(t, stationsFeed)
 	originalQueue := retryQueue
 	originalTickAfter := retryWorkerTickAfter
-	originalStationsProcessor := stationsFeed.retryPage
-	originalPricesProcessor := pricesFeed.retryPage
-	originalLastStations := stationsFeed.lastCycleComplete
 
 	t.Cleanup(func() {
 		retryQueue = originalQueue
 		retryWorkerTickAfter = originalTickAfter
-		stationsFeed.retryPage = originalStationsProcessor
-		pricesFeed.retryPage = originalPricesProcessor
-		stationsFeed.lastCycleComplete = originalLastStations
 	})
 
 	retryQueue = &RetryQueue{requests: []RetryRequest{{PageNum: 9, Feed: stationsFeed, AttemptCount: 1}}}
-	stationsFeed.lastCycleComplete = time.Now()
+	stationsFeed.backoffUntil = time.Now().Add(time.Hour)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	callCount := 0
@@ -302,18 +310,27 @@ func TestRetryWorkerNoRequestsLoopThenCancel(t *testing.T) {
 	retryWorker(ctx, nil, rateLimiter)
 }
 
-func TestRetryWorkerRequeuesWhenPricesLimitApplies(t *testing.T) {
+// Retries run while the feed is in its normal cycle cooldown, which is when
+// the rate limiter is otherwise idle.
+func TestRetryWorkerRunsDuringCycleCooldown(t *testing.T) {
+	stubFeed(t, pricesFeed)
 	originalQueue := retryQueue
 	originalTickAfter := retryWorkerTickAfter
-	originalLastPrices := pricesFeed.lastCycleComplete
 	t.Cleanup(func() {
 		retryQueue = originalQueue
 		retryWorkerTickAfter = originalTickAfter
-		pricesFeed.lastCycleComplete = originalLastPrices
 	})
 
 	retryQueue = &RetryQueue{requests: []RetryRequest{{PageNum: 5, Feed: pricesFeed, AttemptCount: 1}}}
 	pricesFeed.lastCycleComplete = time.Now()
+	if pricesFeed.cooldownRemaining() <= 0 {
+		t.Fatal("test setup: expected prices feed to be in cooldown")
+	}
+	processed := false
+	pricesFeed.retryPage = func(*OAuthClient, int) bool {
+		processed = true
+		return true
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	callCount := 0
@@ -327,13 +344,16 @@ func TestRetryWorkerRequeuesWhenPricesLimitApplies(t *testing.T) {
 		return ch
 	}
 
-	rateLimiter := time.NewTicker(time.Hour)
+	rateLimiter := time.NewTicker(time.Millisecond)
 	defer rateLimiter.Stop()
 
 	retryWorker(ctx, nil, rateLimiter)
 
-	if len(retryQueue.requests) != 1 {
-		t.Fatalf("expected request to be re-queued, got %d", len(retryQueue.requests))
+	if !processed {
+		t.Fatal("expected the retry to be processed during the cycle cooldown")
+	}
+	if len(retryQueue.requests) != 0 {
+		t.Fatalf("expected the queue to be empty, got %d", len(retryQueue.requests))
 	}
 }
 

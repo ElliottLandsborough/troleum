@@ -186,14 +186,14 @@ func (f *feed) raiseMaxPagesIfReached(pageWithData int) {
 	f.logf("Page %d at the safety cap still had data, raising max pages from %d to %d", pageWithData, oldCap, newCap)
 }
 
-// retryPauseRemaining is how long the retry worker should hold off this
-// feed's retries: while the feed is in its cycle cooldown or backing off
-// after failures.
-func (f *feed) retryPauseRemaining() time.Duration {
+// backoffRemaining is how long the feed is still backing off after repeated
+// failures (0 if it is not). The retry worker holds this feed's retries until
+// then. Retries do run during the normal cycle cooldown, which is when the
+// rate limiter is otherwise idle.
+func (f *feed) backoffRemaining() time.Duration {
 	f.mu.RLock()
-	backoffLeft := time.Until(f.backoffUntil)
-	f.mu.RUnlock()
-	return max(f.cooldownRemaining(), backoffLeft, 0)
+	defer f.mu.RUnlock()
+	return max(time.Until(f.backoffUntil), 0)
 }
 
 // noteRetryAfter records a Retry-After delay from the API for run to honour.

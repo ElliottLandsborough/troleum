@@ -12,6 +12,12 @@ import (
 
 const govAPIStatsLogInterval = 5 * time.Minute
 
+// govAPIPageRequestInterval spaces out page requests: one tick is shared by
+// both feeds and the retry worker, so at most 20 pages a minute. That is well
+// under the API's 100/min (govAPIRateLimitPerMinute) even when a tick also
+// needs a token request and a 401 retry.
+const govAPIPageRequestInterval = 3 * time.Second
+
 var (
 	mainWithCancel                      = context.WithCancel
 	mainMakeSignalChan                  = func() chan os.Signal { return make(chan os.Signal, 1) }
@@ -75,10 +81,7 @@ func main() {
 	if cfg.GovAPIEnabled {
 		mainStartGovAPIStatsLogger(ctx, client, govAPIStatsLogInterval)
 
-		// Create rate limiter (20 requests per minute = 1 request every 3 seconds)
-		rateLimiter := mainNewTicker(3 * time.Second)
-		// prod allows 6 requests per minute, so use:
-		// rateLimiter := time.NewTicker(10 * time.Second)
+		rateLimiter := mainNewTicker(govAPIPageRequestInterval)
 		defer rateLimiter.Stop()
 
 		// One worker per feed (stations, prices), plus the retry worker, all
