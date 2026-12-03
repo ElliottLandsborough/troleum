@@ -83,6 +83,12 @@ func removeMissingNodeIDs(nodeIDs []string) {
 	}
 
 	log.Printf("[CLEANUP] Node ID count from cached pages: %d", len(nodeIDSet))
+	if len(nodeIDSet) == 0 {
+		// No station pages cached (yet): removing everything would empty the
+		// site, so leave the stores alone.
+		log.Printf("[CLEANUP] No node IDs from cached pages, skipping cleanup")
+		return
+	}
 
 	// Call separate functions to avoid holding multiple locks simultaneously
 	removeStationsNotInSet(nodeIDSet)
@@ -98,15 +104,8 @@ func removeStationsNotInSet(nodeIDSet map[string]struct{}) {
 	stationsMutex.Lock()
 	defer stationsMutex.Unlock()
 
-	if len(stations) == len(nodeIDSet) {
-		log.Printf("[CLEANUP] Station count matches node ID count, no stations to remove.")
-		return
-	}
-
 	newStations := make([]Station, 0, len(stations))
 	newStationsIndex := make(map[string]int, len(stations))
-
-	log.Printf("[CLEANUP] Current station count before removal: %d", len(stations))
 	for _, station := range stations {
 		if _, exists := nodeIDSet[station.NodeID]; exists {
 			newStationsIndex[station.NodeID] = len(newStations)
@@ -114,7 +113,14 @@ func removeStationsNotInSet(nodeIDSet map[string]struct{}) {
 		}
 	}
 
-	log.Printf("[CLEANUP] New station count after removal: %d", len(newStations))
+	// newStations is a subset of stations, so equal length means nothing
+	// was removed.
+	if len(newStations) == len(stations) {
+		log.Printf("[CLEANUP] No stations to remove.")
+		return
+	}
+
+	log.Printf("[CLEANUP] Removed %d station(s), %d remain", len(stations)-len(newStations), len(newStations))
 	stations = newStations
 	stationsIndex = newStationsIndex
 }
@@ -123,15 +129,8 @@ func removePriceStationsNotInSet(nodeIDSet map[string]struct{}) {
 	priceStationsMutex.Lock()
 	defer priceStationsMutex.Unlock()
 
-	if len(priceStations) == len(nodeIDSet) {
-		log.Printf("[CLEANUP] Price station count matches node ID count, no price stations to remove.")
-		return
-	}
-
 	newPriceStations := make([]PriceStation, 0, len(priceStations))
 	newPriceStationsIndex := make(map[string]int, len(priceStations))
-
-	log.Printf("[CLEANUP] Current price station count before removal: %d", len(priceStations))
 	for _, priceStation := range priceStations {
 		if _, exists := nodeIDSet[priceStation.NodeID]; exists {
 			newPriceStationsIndex[priceStation.NodeID] = len(newPriceStations)
@@ -139,7 +138,12 @@ func removePriceStationsNotInSet(nodeIDSet map[string]struct{}) {
 		}
 	}
 
-	log.Printf("[CLEANUP] New price station count after removal: %d", len(newPriceStations))
+	if len(newPriceStations) == len(priceStations) {
+		log.Printf("[CLEANUP] No price stations to remove.")
+		return
+	}
+
+	log.Printf("[CLEANUP] Removed %d price station(s), %d remain", len(priceStations)-len(newPriceStations), len(newPriceStations))
 	priceStations = newPriceStations
 	priceStationsIndex = newPriceStationsIndex
 }

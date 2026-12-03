@@ -28,10 +28,10 @@ func selectFirstStations(stations []Station, n int) []Station {
 }
 
 func lowestPriceByNodeID() map[string]float64 {
-	lowestByNode := make(map[string]float64, len(priceStations))
-
 	priceStationsMutex.Lock()
 	defer priceStationsMutex.Unlock()
+
+	lowestByNode := make(map[string]float64, len(priceStations))
 
 	for _, station := range priceStations {
 		lowest := math.MaxFloat64

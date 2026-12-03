@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"slices"
 	"sync"
 	"time"
 )
@@ -14,6 +15,8 @@ import (
 type cachedPageMeta struct {
 	CreatedAt time.Time // when the page was fetched (or loaded from disk)
 }
+
+func (m cachedPageMeta) createdAt() time.Time { return m.CreatedAt }
 
 type cachedStationPage struct {
 	cachedPageMeta
@@ -133,21 +136,34 @@ func deletePagesAbove[T any](mu *sync.Mutex, cache map[int]T, feedName string, p
 
 func clearStationPagesAbove(lastValidPage int) {
 	deletePagesAbove(&stationPageCacheMu, stationPageCache, "stations", lastValidPage)
+	deletePageFilesAbove("stations", lastValidPage)
 }
 
 func clearPricePagesAbove(lastValidPage int) {
 	deletePagesAbove(&pricePageCacheMu, pricePageCache, "prices", lastValidPage)
+	deletePageFilesAbove("prices", lastValidPage)
 }
 
-// snapshotPages copies a page cache's pages while holding its lock.
-func snapshotPages[T any](mu *sync.Mutex, cache map[int]T) []T {
+// snapshotPages copies a page cache's pages while holding its lock, oldest
+// first (then by page number). Merging them in this order means that if a
+// station appears on more than one page, the most recently fetched copy wins.
+func snapshotPages[T interface{ createdAt() time.Time }](mu *sync.Mutex, cache map[int]T) []T {
 	mu.Lock()
-	defer mu.Unlock()
-
-	pages := make([]T, 0, len(cache))
-	for _, page := range cache {
-		pages = append(pages, page)
+	pageNums := make([]int, 0, len(cache))
+	for pageNum := range cache {
+		pageNums = append(pageNums, pageNum)
 	}
+	slices.SortFunc(pageNums, func(a, b int) int {
+		if c := cache[a].createdAt().Compare(cache[b].createdAt()); c != 0 {
+			return c
+		}
+		return a - b
+	})
+	pages := make([]T, 0, len(pageNums))
+	for _, pageNum := range pageNums {
+		pages = append(pages, cache[pageNum])
+	}
+	mu.Unlock()
 	return pages
 }
 

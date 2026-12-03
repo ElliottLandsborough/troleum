@@ -9,7 +9,10 @@ import (
 	"strings"
 )
 
-var browserPhonePattern = regexp.MustCompile(`^[0-9+() /.-]{3,32}$`)
+var (
+	browserPhonePattern  = regexp.MustCompile(`^[0-9+() /.-]{3,32}$`)
+	browserTelURIPattern = regexp.MustCompile(`^\+?[0-9]{3,20}$`)
+)
 
 type BrowserFuelPrice struct {
 	FuelType string  `json:"fuel_type"`
@@ -109,7 +112,7 @@ func sanitizePhoneForBrowser(phone string) (string, string) {
 		return -1
 	}, display)
 
-	if !regexp.MustCompile(`^\+?[0-9]{3,20}$`).MatchString(uriDigits) {
+	if !browserTelURIPattern.MatchString(uriDigits) {
 		return "", ""
 	}
 

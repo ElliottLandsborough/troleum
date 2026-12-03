@@ -1,9 +1,11 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestWritePageFile(t *testing.T) {
@@ -218,5 +220,70 @@ func TestLoadPageFilesFromDiskMissingDirectory(t *testing.T) {
 	pricePageCacheMu.Unlock()
 	if pricePages != 0 {
 		t.Fatalf("expected no cached price pages, got %d", pricePages)
+	}
+}
+
+// When the API's last page moves down, page files above it must be deleted
+// too, or a restart reloads them.
+func TestClearPagesAboveDeletesPageFiles(t *testing.T) {
+	resetGlobalMemoryStateForTest()
+	t.Cleanup(resetGlobalMemoryStateForTest)
+	withTempWorkingDir(t)
+
+	for page := 1; page <= 4; page++ {
+		if _, err := writePageFile(`[{"node_id":"x"}]`, page, "prices"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := writePageFile(`[{"node_id":"x"}]`, 4, "stations"); err != nil {
+		t.Fatal(err)
+	}
+
+	clearPricePagesAbove(2)
+
+	for page, want := range map[int]bool{1: true, 2: true, 3: false, 4: false} {
+		_, err := os.Stat(filepath.Join(pageFilesDir, pageFileName("prices", page)))
+		if exists := err == nil; exists != want {
+			t.Fatalf("prices page %d: expected exists=%v, got %v", page, want, exists)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(pageFilesDir, pageFileName("stations", 4))); err != nil {
+		t.Fatalf("expected the stations page file to be untouched: %v", err)
+	}
+
+	// A 404 on page 1 (lastValidPage 0) must not delete everything.
+	clearPricePagesAbove(0)
+	if _, err := os.Stat(filepath.Join(pageFilesDir, pageFileName("prices", 1))); err != nil {
+		t.Fatalf("expected prices page 1 to be kept: %v", err)
+	}
+}
+
+// Page files load oldest first, so the newest copy of a station wins.
+func TestLoadPageFilesFromDiskLoadsOldestFirst(t *testing.T) {
+	resetGlobalMemoryStateForTest()
+	t.Cleanup(resetGlobalMemoryStateForTest)
+	withTempWorkingDir(t)
+
+	page := func(price float64) string {
+		return fmt.Sprintf(`[{"node_id":"s1","fuel_prices":[{"fuel_type":"E10","price":%v}]}]`, price)
+	}
+	// prices_page_2 sorts after prices_page_10 by name, but is older.
+	if _, err := writePageFile(page(150), 10, "prices"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writePageFile(page(140), 2, "prices"); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(pageFilesDir, pageFileName("prices", 2)), old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	loadPageFilesFromDisk()
+
+	priceStationsMutex.Lock()
+	defer priceStationsMutex.Unlock()
+	if got := priceStations[priceStationsIndex["s1"]].FuelPrices[0].Price; got != 150 {
+		t.Fatalf("expected the newer file's price 150, got %v", got)
 	}
 }

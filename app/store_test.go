@@ -120,3 +120,45 @@ func TestStorePageUpdatesExistingStations(t *testing.T) {
 		t.Fatalf("expected updated latitude 53.49, got %v", got.Location.Latitude)
 	}
 }
+
+// Cleanup must compare node IDs, not counts: one station dropped and another
+// added leaves the count unchanged.
+func TestRemoveMissingNodeIDsWithSameCountDifferentSet(t *testing.T) {
+	resetGlobalMemoryStateForTest()
+	t.Cleanup(resetGlobalMemoryStateForTest)
+
+	mergeStations([]Station{{NodeID: "a"}, {NodeID: "b"}})
+	mergePriceStations([]PriceStation{{NodeID: "a"}, {NodeID: "b"}})
+
+	removeMissingNodeIDs([]string{"b", "c"})
+
+	stationsMutex.Lock()
+	_, hasA := stationsIndex["a"]
+	stationCount := len(stations)
+	stationsMutex.Unlock()
+	priceStationsMutex.Lock()
+	_, priceHasA := priceStationsIndex["a"]
+	priceCount := len(priceStations)
+	priceStationsMutex.Unlock()
+
+	if hasA || stationCount != 1 {
+		t.Fatalf("expected station a to be removed, leaving 1 station, got %d (a present=%v)", stationCount, hasA)
+	}
+	if priceHasA || priceCount != 1 {
+		t.Fatalf("expected prices for a to be removed, leaving 1, got %d (a present=%v)", priceCount, priceHasA)
+	}
+}
+
+func TestRemoveMissingNodeIDsIgnoresEmptySet(t *testing.T) {
+	resetGlobalMemoryStateForTest()
+	t.Cleanup(resetGlobalMemoryStateForTest)
+
+	mergeStations([]Station{{NodeID: "a"}})
+	removeMissingNodeIDs(nil)
+
+	stationsMutex.Lock()
+	defer stationsMutex.Unlock()
+	if len(stations) != 1 {
+		t.Fatalf("expected stations to be kept when no node IDs are cached, got %d", len(stations))
+	}
+}

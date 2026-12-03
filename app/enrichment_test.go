@@ -140,3 +140,38 @@ func TestReloadFromCachedPages(t *testing.T) {
 		t.Fatalf("expected 2 price stations after reload, got %d", priceCount)
 	}
 }
+
+// When a station is on two cached pages, enrichment must apply the most
+// recently fetched copy last, whatever the page numbers.
+func TestReloadFromCachedPagesAppliesNewestPageLast(t *testing.T) {
+	resetGlobalMemoryStateForTest()
+	t.Cleanup(resetGlobalMemoryStateForTest)
+
+	now := time.Now()
+	stationPageCacheMu.Lock()
+	stationPageCache[1] = cachedStationPage{cachedPageMeta{now.Add(-time.Hour)}, []Station{{NodeID: "s1"}}}
+	stationPageCacheMu.Unlock()
+
+	pricePageCacheMu.Lock()
+	for page := 1; page <= 20; page++ {
+		// Page 7 is the newest copy; every other page is an older one.
+		price, created := 140.0, now.Add(-time.Duration(page)*time.Hour)
+		if page == 7 {
+			price, created = 150.0, now
+		}
+		pricePageCache[page] = cachedPricePage{cachedPageMeta{created}, []PriceStation{
+			{NodeID: "s1", FuelPrices: []FuelPrice{{FuelType: "E10", Price: price}}},
+		}}
+	}
+	pricePageCacheMu.Unlock()
+
+	for range 5 { // map order is random: repeat to catch an unsorted merge
+		reloadFromCachedPages()
+		priceStationsMutex.Lock()
+		got := priceStations[priceStationsIndex["s1"]].FuelPrices[0].Price
+		priceStationsMutex.Unlock()
+		if got != 150.0 {
+			t.Fatalf("expected the newest page's price 150.0, got %v", got)
+		}
+	}
+}

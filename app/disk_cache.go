@@ -7,9 +7,57 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
+
+// pageFilesDir holds the page files, relative to the working directory.
+const pageFilesDir = "json"
+
+func pageFileName(feedName string, pageNum int) string {
+	return fmt.Sprintf("%s_page_%d.json", feedName, pageNum)
+}
+
+// parsePageFileName returns the page number of one of feedName's page files.
+// ok is false if name is not one of its page files; err is set if it is but
+// the page number does not parse.
+func parsePageFileName(name, feedName string) (pageNum int, ok bool, err error) {
+	prefix := feedName + "_page_"
+	if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, ".json") {
+		return 0, false, nil
+	}
+	pageNum, err = strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(name, prefix), ".json"))
+	return pageNum, true, err
+}
+
+// deletePageFilesAbove removes feedName's page files numbered above
+// lastValidPage, so pages the API no longer has are not reloaded at startup.
+func deletePageFilesAbove(feedName string, lastValidPage int) {
+	if lastValidPage < 1 {
+		return
+	}
+	entries, err := os.ReadDir(pageFilesDir)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			log.Printf("[CACHE] Error reading %s directory: %v", pageFilesDir, err)
+		}
+		return
+	}
+	for _, entry := range entries {
+		pageNum, ok, err := parsePageFileName(entry.Name(), feedName)
+		if !ok || err != nil || pageNum <= lastValidPage {
+			continue
+		}
+		path := filepath.Join(pageFilesDir, entry.Name())
+		if err := os.Remove(path); err != nil {
+			log.Printf("[CACHE] Error deleting %s: %v", path, err)
+			continue
+		}
+		log.Printf("[CACHE] Deleted %s page file %s, above the last page %d", feedName, entry.Name(), lastValidPage)
+	}
+}
 
 // writePageFile writes a raw API page to json/<feedName>_page_<n>.json.
 //
@@ -17,8 +65,8 @@ import (
 // place, so a crash or failed write never leaves a truncated page file: the
 // previous copy stays until the new one is complete.
 func writePageFile(body string, pageNum int, feedName string) (string, error) {
-	dir := "json"
-	filename := fmt.Sprintf("%s_page_%d.json", feedName, pageNum)
+	dir := pageFilesDir
+	filename := pageFileName(feedName, pageNum)
 	fullPath := filepath.Join(dir, filename)
 
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -57,13 +105,23 @@ func writePageFile(body string, pageNum int, feedName string) (string, error) {
 }
 
 // loadPageFilesFromDisk loads the cached page files (e.g. json/prices_page_3.json)
-// into memory on startup.
+// into memory on startup, oldest file first, so if a station is on more than
+// one page the most recently written copy wins (also at later enrichments).
 func loadPageFilesFromDisk() {
-	entries, err := os.ReadDir("json")
+	entries, err := os.ReadDir(pageFilesDir)
 	if err != nil {
-		log.Printf("[STARTUP] Error reading json directory: %v", err)
+		log.Printf("[STARTUP] Error reading %s directory: %v", pageFilesDir, err)
 		return
 	}
+	modTimes := make(map[string]time.Time, len(entries))
+	for _, entry := range entries {
+		if info, err := entry.Info(); err == nil {
+			modTimes[entry.Name()] = info.ModTime()
+		}
+	}
+	slices.SortStableFunc(entries, func(a, b os.DirEntry) int {
+		return modTimes[a.Name()].Compare(modTimes[b.Name()])
+	})
 
 	for _, entry := range entries {
 		if entry.IsDir() {
@@ -80,18 +138,16 @@ func loadPageFilesFromDisk() {
 // loadPageFile loads name into memory if it is one of f's page files,
 // and reports whether it was (even if loading it failed).
 func loadPageFile(f *feed, name string) bool {
-	prefix := f.name + "_page_"
-	if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, ".json") {
+	pageNum, ok, err := parsePageFileName(name, f.name)
+	if !ok {
 		return false
 	}
-
-	pageNum, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(name, prefix), ".json"))
 	if err != nil {
 		log.Printf("[STARTUP] Error parsing page number from filename %s: %v", name, err)
 		return true
 	}
 
-	filePath := filepath.Join("json", name)
+	filePath := filepath.Join(pageFilesDir, name)
 	log.Printf("[STARTUP] Loading %s page %d from file: %s", f.name, pageNum, filePath)
 	content, err := os.ReadFile(filePath)
 	if err != nil {
