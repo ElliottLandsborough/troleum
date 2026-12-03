@@ -80,8 +80,11 @@ func TestInitEnrichmentTimerCreatesTimerAndStopsOnCancel(t *testing.T) {
 
 	cancel()
 
-	// Give the worker goroutine a moment to observe cancellation.
-	time.Sleep(10 * time.Millisecond)
+	// On cancel the worker stops the timer and clears the next run time.
+	waitFor(t, "the enrichment worker to stop", func() bool {
+		_, nextRunAt := getEnrichmentTimerSnapshot()
+		return nextRunAt.IsZero()
+	})
 }
 
 func TestRemoveMissingStationsUsesStationCache(t *testing.T) {

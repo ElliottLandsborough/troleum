@@ -260,16 +260,9 @@ func TestStartGovAPIStatsLoggerEmitsRateLog(t *testing.T) {
 
 	startGovAPIStatsLogger(ctx, client, 5*time.Millisecond)
 
-	deadline := time.Now().Add(300 * time.Millisecond)
-	for time.Now().Before(deadline) {
-		if strings.Contains(buf.String(), "[RATE] Gov API usage over last") {
-			cancel()
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-
-	t.Fatal("expected stats logger to emit at least one rate log line")
+	waitFor(t, "a [RATE] log line", func() bool {
+		return strings.Contains(buf.String(), "[RATE] Gov API usage over last")
+	})
 }
 
 func TestOAuthClientDoRetriesOnUnauthorized(t *testing.T) {
@@ -505,6 +498,7 @@ func TestOAuthClientSendsOneRequestAtATime(t *testing.T) {
 				break
 			}
 		}
+		// Hold each request open so overlapping requests would be seen.
 		time.Sleep(20 * time.Millisecond)
 		if r.URL.Path == "/token" {
 			_, _ = w.Write([]byte(`{"success":true,"data":{"access_token":"tok","expires_in":3600}}`))

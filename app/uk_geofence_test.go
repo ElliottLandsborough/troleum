@@ -142,7 +142,7 @@ func TestNormalizeUKStationCoordinates(t *testing.T) {
 			}
 
 			const epsilon = 1e-5
-			if abs(gotLat-tt.wantLat) > epsilon || abs(gotLng-tt.wantLng) > epsilon {
+			if math.Abs(gotLat-tt.wantLat) > epsilon || math.Abs(gotLng-tt.wantLng) > epsilon {
 				t.Fatalf("normalizeUKStationCoordinates() = (%v, %v), want (%v, %v)", gotLat, gotLng, tt.wantLat, tt.wantLng)
 			}
 		})
@@ -253,7 +253,7 @@ func TestSanitizeStationsForUKMapView(t *testing.T) {
 		t.Fatalf("sanitizeStationCoordinates() second station = %s, want swap", sanitized[1].NodeID)
 	}
 
-	if abs(float64(sanitized[1].Location.Latitude)-55.9174088) > 1e-5 || abs(float64(sanitized[1].Location.Longitude)-(-4.3215535)) > 1e-5 {
+	if math.Abs(float64(sanitized[1].Location.Latitude)-55.9174088) > 1e-5 || math.Abs(float64(sanitized[1].Location.Longitude)-(-4.3215535)) > 1e-5 {
 		t.Fatalf("sanitizeStationCoordinates() swap fix failed, got (%v, %v)", sanitized[1].Location.Latitude, sanitized[1].Location.Longitude)
 	}
 }
@@ -402,13 +402,6 @@ func TestNormalizeUKStationCoordinatesRejectsOutOfWorldBounds(t *testing.T) {
 	if _, _, ok := normalizeUKStationCoordinates(123.4, -0.1); ok {
 		t.Fatal("expected invalid world-bound coordinate to be rejected")
 	}
-}
-
-func abs(f float64) float64 {
-	if f < 0 {
-		return -f
-	}
-	return f
 }
 
 // Real stations from the Fuel Finder data. The simplified boundary puts some

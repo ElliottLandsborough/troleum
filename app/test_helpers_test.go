@@ -90,24 +90,32 @@ const testStationPageJSONStationTwoOnly = `[
 	}
 ]`
 
+// resetGlobalMemoryStateForTest puts every piece of package-level state a
+// test can change back to how the app starts: empty stores, caches and
+// retry queue, feeds with no cycle, backoff or learned page cap, and page
+// files enabled.
 func resetGlobalMemoryStateForTest() {
 	stationsMutex.Lock()
-	stations = make([]Station, 0, 100000)
-	stationsIndex = make(map[string]int, 100000)
+	stations = nil
+	stationsIndex = make(map[string]int)
 	stationsMutex.Unlock()
 
 	priceStationsMutex.Lock()
-	priceStations = make([]PriceStation, 0, 100000)
-	priceStationsIndex = make(map[string]int, 100000)
+	priceStations = nil
+	priceStationsIndex = make(map[string]int)
 	priceStationsMutex.Unlock()
 
 	stationPageCacheMu.Lock()
-	stationPageCache = make(map[int]cachedStationPage, 1000)
+	stationPageCache = make(map[int]cachedStationPage)
 	stationPageCacheMu.Unlock()
 
 	pricePageCacheMu.Lock()
-	pricePageCache = make(map[int]cachedPricePage, 1000)
+	pricePageCache = make(map[int]cachedPricePage)
 	pricePageCacheMu.Unlock()
+
+	retryQueue.mu.Lock()
+	retryQueue.requests = nil
+	retryQueue.mu.Unlock()
 
 	fuelTypesCacheMutex.Lock()
 	fuelTypesCache = nil
@@ -120,22 +128,36 @@ func resetGlobalMemoryStateForTest() {
 
 	setActiveOAuthClient(nil)
 
-	pricesFeed.maxPagesPerCycle = defaultMaxPagesPerCycle
-	stationsFeed.maxPagesPerCycle = defaultMaxPagesPerCycle
+	for _, f := range allFeeds {
+		f.mu.Lock()
+		f.maxPagesPerCycle = defaultMaxPagesPerCycle
+		f.lastCycleComplete = time.Time{}
+		f.backoffUntil = time.Time{}
+		f.retryAfter = 0
+		f.mu.Unlock()
+	}
+
+	pageFilesEnabled = true
 }
 
+// withTempWorkingDir runs the rest of the test in a new empty directory.
 func withTempWorkingDir(t *testing.T) string {
 	t.Helper()
-	originalWD, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
 	tempDir := t.TempDir()
-	if err := os.Chdir(tempDir); err != nil {
-		t.Fatalf("chdir temp dir: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = os.Chdir(originalWD)
-	})
+	t.Chdir(tempDir)
 	return tempDir
+}
+
+// waitFor polls cond until it is true, failing the test if that takes longer
+// than a few seconds. Use it to wait for a goroutine's effect, instead of a
+// fixed sleep that is either too short on a slow CI runner or wastes time.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(time.Millisecond)
+	}
 }

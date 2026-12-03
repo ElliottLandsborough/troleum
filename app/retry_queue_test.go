@@ -557,3 +557,37 @@ func TestRetryWorkerRequeuesWhileFeedBacksOff(t *testing.T) {
 		t.Fatalf("expected request to be re-queued, got %d", len(retryQueue.requests))
 	}
 }
+
+// A retry that is told to come back later (429 or 503 with Retry-After, in
+// either form, or a malformed one) stays in the queue; the worker's own
+// 30-second spacing and the feed's backoff decide when it runs again.
+func TestRetryPageFromAPIKeepsPageQueuedOnRetryAfter(t *testing.T) {
+	resetGlobalMemoryStateForTest()
+	t.Cleanup(resetGlobalMemoryStateForTest)
+
+	for _, tt := range []struct {
+		status     int
+		retryAfter string
+	}{
+		{http.StatusTooManyRequests, "120"},
+		{http.StatusTooManyRequests, time.Now().Add(time.Minute).UTC().Format(http.TimeFormat)},
+		{http.StatusServiceUnavailable, "30"},
+		{http.StatusTooManyRequests, "soon"},
+	} {
+		client := testOAuthClientWithRoundTripper(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			header := make(http.Header)
+			header.Set("Retry-After", tt.retryAfter)
+			return &http.Response{StatusCode: tt.status, Body: io.NopCloser(strings.NewReader("")), Header: header}, nil
+		}))
+
+		if pricesFeed.retryPageFromAPI(context.Background(), client, 3) {
+			t.Errorf("status %d, Retry-After %q: expected the page to stay queued", tt.status, tt.retryAfter)
+		}
+	}
+
+	pricePageCacheMu.Lock()
+	defer pricePageCacheMu.Unlock()
+	if len(pricePageCache) != 0 {
+		t.Fatalf("expected nothing stored from a rate-limited retry, got %d page(s)", len(pricePageCache))
+	}
+}

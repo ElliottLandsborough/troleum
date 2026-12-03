@@ -907,3 +907,47 @@ func TestRetryPageFromAPICancelsInFlightRequestOnShutdown(t *testing.T) {
 		t.Fatal("retry did not return after shutdown")
 	}
 }
+
+// A 404 on page 1 (e.g. a transient API glitch) ends the cycle, but there is
+// no "last valid page" to learn from: the cached pages and the page cap must
+// stay as they are, or one bad response would empty the site.
+func TestFetchPage404OnFirstPageKeepsCachedPagesAndCap(t *testing.T) {
+	resetGlobalMemoryStateForTest()
+	t.Cleanup(resetGlobalMemoryStateForTest)
+	withTempWorkingDir(t)
+
+	for pageNum := 1; pageNum <= 2; pageNum++ {
+		if !storePricePage(pageNum, testPricePageJSON, 3) {
+			t.Fatalf("seeding page %d failed", pageNum)
+		}
+		if _, err := writePageFile(testPricePageJSON, pageNum, "prices"); err != nil {
+			t.Fatalf("seeding page file %d: %v", pageNum, err)
+		}
+	}
+	pricesFeed.learnMaxPagesFromTerminalPage(17)
+
+	client := testOAuthClientWithRoundTripper(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header)}, nil
+	}))
+	rateLimiter := time.NewTicker(time.Millisecond)
+	defer rateLimiter.Stop()
+
+	if got := pricesFeed.fetchPageFromAPI(context.Background(), client, 1, rateLimiter); got != pageFetchFinalPage {
+		t.Fatalf("expected pageFetchFinalPage, got %v", got)
+	}
+
+	pricePageCacheMu.Lock()
+	cachedPages := len(pricePageCache)
+	pricePageCacheMu.Unlock()
+	if cachedPages != 2 {
+		t.Fatalf("expected both cached pages to be kept, got %d", cachedPages)
+	}
+	for pageNum := 1; pageNum <= 2; pageNum++ {
+		if _, err := os.Stat(filepath.Join(pageFilesDir, pageFileName("prices", pageNum))); err != nil {
+			t.Fatalf("expected page file %d to be kept: %v", pageNum, err)
+		}
+	}
+	if got, want := pricesFeed.maxPages(), 17+learnedMaxPagesBuffer; got != want {
+		t.Fatalf("expected the learned page cap to stay %d, got %d", want, got)
+	}
+}
