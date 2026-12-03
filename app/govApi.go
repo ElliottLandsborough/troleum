@@ -9,19 +9,9 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 )
-
-func isRetriableStatusCode(statusCode int) bool {
-	if statusCode == http.StatusTooManyRequests {
-		return true
-	}
-
-	return statusCode >= 500 && statusCode <= 599
-}
 
 type TokenData struct {
 	AccessToken  string `json:"access_token"`
@@ -64,8 +54,6 @@ type OAuthClient struct {
 
 const tokenEarlyRefreshWindow = 10 * time.Minute
 
-type pageFetchResult int
-
 type govAPIStatsSnapshot struct {
 	StartedAt     time.Time
 	TotalRequests int
@@ -79,22 +67,9 @@ type govAPIStatsSnapshot struct {
 	PeakInFlight  int
 }
 
-const (
-	defaultMaxPagesPerCycle = 200
-	learnedMaxPagesBuffer   = 3
-
-	pageFetchContinue pageFetchResult = iota
-	pageFetchFinalPage
-	pageFetchSkipPage
-	pageFetchAbortCycle
-)
-
 var (
-	dynamicMaxPagesMutex        sync.RWMutex
-	pricesMaxPagesPerCycleCap   = defaultMaxPagesPerCycle
-	stationsMaxPagesPerCycleCap = defaultMaxPagesPerCycle
-	activeOAuthClientMu         sync.RWMutex
-	activeOAuthClient           *OAuthClient
+	activeOAuthClientMu sync.RWMutex
+	activeOAuthClient   *OAuthClient
 )
 
 func setActiveOAuthClient(client *OAuthClient) {
@@ -113,64 +88,6 @@ func getGovAPIStatsSnapshot() (govAPIStatsSnapshot, bool) {
 	}
 
 	return client.snapshotGovAPIStats(), true
-}
-
-func getDynamicMaxPagesPerCycle(isStations bool) int {
-	dynamicMaxPagesMutex.RLock()
-	defer dynamicMaxPagesMutex.RUnlock()
-
-	if isStations {
-		return stationsMaxPagesPerCycleCap
-	}
-
-	return pricesMaxPagesPerCycleCap
-}
-
-func setDynamicMaxPagesFromTerminalPage(isStations bool, terminalPage int) {
-	if terminalPage < 1 {
-		return
-	}
-
-	learnedCap := terminalPage + learnedMaxPagesBuffer
-
-	dynamicMaxPagesMutex.Lock()
-	if isStations {
-		stationsMaxPagesPerCycleCap = learnedCap
-	} else {
-		pricesMaxPagesPerCycleCap = learnedCap
-	}
-	dynamicMaxPagesMutex.Unlock()
-
-	if isStations {
-		log.Printf("[STATIONS] Learned dynamic safety cap from terminal page %d: max pages now %d", terminalPage, learnedCap)
-		return
-	}
-
-	log.Printf("[PRICES] Learned dynamic safety cap from terminal page %d: max pages now %d", terminalPage, learnedCap)
-}
-
-func computeAbortBackoff(baseDelay, maxDelay time.Duration, consecutiveAttempts int) time.Duration {
-	if consecutiveAttempts <= 1 {
-		return baseDelay
-	}
-
-	delay := baseDelay
-	for i := 1; i < consecutiveAttempts; i++ {
-		if delay >= maxDelay {
-			return maxDelay
-		}
-		nextDelay := delay * 2
-		if nextDelay > maxDelay {
-			return maxDelay
-		}
-		delay = nextDelay
-	}
-
-	if delay > maxDelay {
-		return maxDelay
-	}
-
-	return delay
 }
 
 // Constructor
@@ -320,7 +237,7 @@ func (c *OAuthClient) Do(req *http.Request) (*http.Response, error) {
 
 	log.Printf("[AUTH] Preparing authenticated request: %s %s", req.Method, req.URL.String())
 
-	token, err := c.getValidTokenWithForce(false)
+	token, err := c.getValidToken(false)
 	if err != nil {
 		log.Printf("[AUTH] Failed to get valid token for request %s %s: %v", req.Method, req.URL.String(), err)
 		return nil, err
@@ -342,7 +259,7 @@ func (c *OAuthClient) Do(req *http.Request) (*http.Response, error) {
 	log.Printf("[AUTH] Received %d for %s %s, forcing token refresh and retrying once", resp.StatusCode, req.Method, req.URL.String())
 	resp.Body.Close()
 
-	refreshedToken, refreshErr := c.getValidTokenWithForce(true)
+	refreshedToken, refreshErr := c.getValidToken(true)
 	if refreshErr != nil {
 		log.Printf("[AUTH] Forced refresh after 401 failed for %s %s: %v", req.Method, req.URL.String(), refreshErr)
 		return nil, refreshErr
@@ -367,12 +284,9 @@ func (c *OAuthClient) Do(req *http.Request) (*http.Response, error) {
 	return retryResp, nil
 }
 
-// Get a valid token (cached + refresh-safe)
-func (c *OAuthClient) getValidToken() (string, error) {
-	return c.getValidTokenWithForce(false)
-}
-
-func (c *OAuthClient) getValidTokenWithForce(forceRefresh bool) (string, error) {
+// getValidToken returns a cached token, refreshing it when it is close to
+// expiry or when forceRefresh is set.
+func (c *OAuthClient) getValidToken(forceRefresh bool) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -484,218 +398,4 @@ func (c *OAuthClient) requestToken(form url.Values) error {
 	log.Printf("[AUTH] Token updated (grant_type=%s, expires in %v, has_refresh_token=%t)", grantType, time.Until(c.expiresAt).Round(time.Second), c.token.RefreshToken != "")
 
 	return nil
-}
-
-func fetchStationsPage(ctx context.Context, client *OAuthClient, pageNum int, rateLimiter *time.Ticker) pageFetchResult {
-	// Wait for rate limiter only when we're about to make an API call
-	log.Printf("[STATIONS] Waiting for rate limiter before fetching page %d", pageNum)
-	select {
-	case <-ctx.Done():
-		log.Printf("[STATIONS] Shutdown requested, aborting page %d fetch", pageNum)
-		return pageFetchAbortCycle
-	case <-rateLimiter.C:
-	}
-
-	log.Printf("[STATIONS] Fetching page %d", pageNum)
-
-	// Construct URL with current batch number
-	apiURL := fmt.Sprintf("https://www.fuel-finder.service.gov.uk/api/v1/pfs?batch-number=%d", pageNum)
-	req, _ := http.NewRequest("GET", apiURL, nil)
-
-	resp, err := client.Do(req)
-	if err != nil {
-		log.Printf("[STATIONS] Error making request for page %d: %v", pageNum, err)
-		globalRetryQueue.AddRequest(pageNum, true)
-		return pageFetchContinue
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		var body []byte
-		if resp.StatusCode == http.StatusInternalServerError {
-			body, _ = io.ReadAll(resp.Body)
-		} else {
-			body, _ = io.ReadAll(io.LimitReader(resp.Body, 2048))
-		}
-		resp.Body.Close()
-		if isMaintenancePage(body) {
-			log.Printf("[STATIONS] API appears to be under maintenance (status %d, page %d)", resp.StatusCode, pageNum)
-			return pageFetchSkipPage
-		}
-
-		log.Printf("[STATIONS] API returned status %d for page %d: %s", resp.StatusCode, pageNum, strings.TrimSpace(string(body)))
-
-		if resp.StatusCode == http.StatusNotFound {
-			log.Printf("[STATIONS] Page %d returned 404, treating as last page", pageNum)
-			clearCachedPagesAfterTerminalPage(pageNum-1, RequestTypeStationsPage)
-			setDynamicMaxPagesFromTerminalPage(true, pageNum-1)
-			return pageFetchFinalPage
-		}
-
-		if isRetriableStatusCode(resp.StatusCode) {
-			globalRetryQueue.AddRequest(pageNum, true)
-			return pageFetchContinue
-		}
-
-		log.Printf("[STATIONS] Non-retriable status %d on page %d, skipping page and continuing cycle", resp.StatusCode, pageNum)
-		return pageFetchSkipPage
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	resp.Body.Close()
-
-	if err != nil {
-		log.Printf("[STATIONS] Error reading response body for page %d: %v", pageNum, err)
-		globalRetryQueue.AddRequest(pageNum, true)
-		return pageFetchContinue
-	}
-
-	bodyString := string(body)
-
-	// Check if this is the last page by counting 'node_id' occurrences
-	nodeIdCount := strings.Count(bodyString, "node_id")
-
-	// If no node_id is present in a 200 response, treat it as a transient anomaly
-	// rather than a confirmed terminal page. This avoids incorrectly shrinking
-	// dynamic page caps after temporary upstream issues.
-	if nodeIdCount == 0 {
-		log.Printf("[STATIONS] Page %d contains no node_id occurrences in a 200 response, skipping page without terminal-page learning", pageNum)
-		return pageFetchSkipPage
-	}
-
-	log.Printf("[STATIONS] Page %d contains %d node_id occurrences", pageNum, nodeIdCount)
-
-	StoreJSONPageInMemory(pageNum, bodyString, RequestTypeStationsPage, nodeIdCount)
-
-	// Save the page to JSON so startup can reload cached responses into memory.
-	filePath, err := savePageJSON(bodyString, pageNum, "stations")
-	if err != nil {
-		log.Printf("[STATIONS] Error saving JSON file for page %d: %v", pageNum, err)
-	} else {
-		log.Printf("[STATIONS] Saved page %d to file: %s", pageNum, filepath.Base(filePath))
-	}
-
-	return pageFetchContinue
-}
-
-func fetchPricesPage(ctx context.Context, client *OAuthClient, pageNum int, rateLimiter *time.Ticker) pageFetchResult {
-	// Wait for rate limiter only when we're about to make an API call
-	log.Printf("[PRICES] Waiting for rate limiter before fetching page %d", pageNum)
-	select {
-	case <-ctx.Done():
-		log.Printf("[PRICES] Shutdown requested, aborting page %d fetch", pageNum)
-		return pageFetchAbortCycle
-	case <-rateLimiter.C:
-	}
-
-	log.Printf("[PRICES] Fetching page %d", pageNum)
-
-	// Construct URL with current batch number
-	apiURL := fmt.Sprintf("https://www.fuel-finder.service.gov.uk/api/v1/pfs/fuel-prices?batch-number=%d", pageNum)
-	req, _ := http.NewRequest("GET", apiURL, nil)
-
-	resp, err := client.Do(req)
-	if err != nil {
-		log.Printf("[PRICES] Error making request for page %d: %v", pageNum, err)
-		globalRetryQueue.AddRequest(pageNum, false)
-		return pageFetchContinue
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		var body []byte
-		if resp.StatusCode == http.StatusInternalServerError {
-			body, _ = io.ReadAll(resp.Body)
-		} else {
-			body, _ = io.ReadAll(io.LimitReader(resp.Body, 2048))
-		}
-		resp.Body.Close()
-		if isMaintenancePage(body) {
-			log.Printf("[PRICES] API appears to be under maintenance (status %d, page %d)", resp.StatusCode, pageNum)
-			return pageFetchSkipPage
-		}
-		log.Printf("[PRICES] API returned status %d for page %d: %s", resp.StatusCode, pageNum, strings.TrimSpace(string(body)))
-
-		if resp.StatusCode == http.StatusNotFound {
-			log.Printf("[PRICES] Page %d returned 404, treating as last page", pageNum)
-			clearCachedPagesAfterTerminalPage(pageNum-1, RequestTypePricesPage)
-			setDynamicMaxPagesFromTerminalPage(false, pageNum-1)
-			return pageFetchFinalPage
-		}
-
-		if isRetriableStatusCode(resp.StatusCode) {
-			globalRetryQueue.AddRequest(pageNum, false)
-			return pageFetchContinue
-		}
-
-		log.Printf("[PRICES] Non-retriable status %d on page %d, skipping page and continuing cycle", resp.StatusCode, pageNum)
-		return pageFetchSkipPage
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	resp.Body.Close()
-
-	if err != nil {
-		log.Printf("[PRICES] Error reading response body for page %d: %v", pageNum, err)
-		globalRetryQueue.AddRequest(pageNum, false)
-		return pageFetchContinue
-	}
-
-	bodyString := string(body)
-
-	// Check if this is the last page by counting 'node_id' occurrences
-	nodeIdCount := strings.Count(bodyString, "node_id")
-
-	// If no node_id is present in a 200 response, treat it as a transient anomaly
-	// rather than a confirmed terminal page. This avoids incorrectly shrinking
-	// dynamic page caps after temporary upstream issues.
-	if nodeIdCount == 0 {
-		log.Printf("[PRICES] Page %d contains no node_id occurrences in a 200 response, skipping page without terminal-page learning", pageNum)
-		return pageFetchSkipPage
-	}
-
-	log.Printf("[PRICES] Page %d contains %d node_id occurrences", pageNum, nodeIdCount)
-
-	StoreJSONPageInMemory(pageNum, bodyString, RequestTypePricesPage, nodeIdCount)
-
-	// Save the page to JSON so startup can reload cached responses into memory.
-	filePath, err := savePageJSON(bodyString, pageNum, "prices")
-	if err != nil {
-		log.Printf("[PRICES] Error saving JSON file for page %d: %v", pageNum, err)
-	} else {
-		log.Printf("[PRICES] Saved page %d to file: %s", pageNum, filepath.Base(filePath))
-	}
-
-	return pageFetchContinue
-}
-
-func isMaintenancePage(body []byte) bool {
-	bodyString := strings.TrimSpace(string(body))
-	if bodyString == "" {
-		return false
-	}
-
-	lowerBody := strings.ToLower(bodyString)
-
-	// Gov API responses should be JSON in normal operation.
-	if strings.HasPrefix(lowerBody, "{") || strings.HasPrefix(lowerBody, "[") {
-		return false
-	}
-
-	htmlSignals := 0
-	if strings.Contains(lowerBody, "<!doctype html") {
-		htmlSignals++
-	}
-	if strings.Contains(lowerBody, "<html") {
-		htmlSignals++
-	}
-	if strings.Contains(lowerBody, "<head") || strings.Contains(lowerBody, "<body") {
-		htmlSignals++
-	}
-	if strings.Contains(lowerBody, "govuk-template") || strings.Contains(lowerBody, "gov.uk") {
-		htmlSignals++
-	}
-
-	// Match stems so we still detect common typos like "maintainance".
-	hasMaintenanceIntent := strings.Contains(lowerBody, "mainten") || strings.Contains(lowerBody, "maintain")
-
-	return htmlSignals >= 2 && hasMaintenanceIntent
 }

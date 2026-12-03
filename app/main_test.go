@@ -21,8 +21,7 @@ func TestMainStartupAndGracefulShutdown(t *testing.T) {
 	origNewOAuthClient := mainNewOAuthClient
 	origStartGovAPIStatsLogger := mainStartGovAPIStatsLogger
 	origNewTicker := mainNewTicker
-	origContinuousFetchStations := mainContinuousFetchStations
-	origContinuousFetchPrices := mainContinuousFetchPrices
+	origRunFeed := mainRunFeed
 	origContinuousUpdateCachedFuelTypes := mainContinuousUpdateCachedFuelTypes
 	origRetryWorker := mainRetryWorker
 	origSleep := mainSleep
@@ -40,8 +39,7 @@ func TestMainStartupAndGracefulShutdown(t *testing.T) {
 		mainNewOAuthClient = origNewOAuthClient
 		mainStartGovAPIStatsLogger = origStartGovAPIStatsLogger
 		mainNewTicker = origNewTicker
-		mainContinuousFetchStations = origContinuousFetchStations
-		mainContinuousFetchPrices = origContinuousFetchPrices
+		mainRunFeed = origRunFeed
 		mainContinuousUpdateCachedFuelTypes = origContinuousUpdateCachedFuelTypes
 		mainRetryWorker = origRetryWorker
 		mainSleep = origSleep
@@ -66,8 +64,7 @@ func TestMainStartupAndGracefulShutdown(t *testing.T) {
 	}
 	mainStartGovAPIStatsLogger = func(context.Context, *OAuthClient, time.Duration) {}
 	mainNewTicker = func(time.Duration) *time.Ticker { return time.NewTicker(1 * time.Millisecond) }
-	mainContinuousFetchStations = func(context.Context, *OAuthClient, *time.Ticker) {}
-	mainContinuousFetchPrices = func(context.Context, *OAuthClient, *time.Ticker) {}
+	mainRunFeed = func(*feed, context.Context, *OAuthClient, *time.Ticker) {}
 	mainContinuousUpdateCachedFuelTypes = func(context.Context) {}
 	mainRetryWorker = func(context.Context, *OAuthClient, *time.Ticker) {}
 	mainSleep = func(time.Duration) {}

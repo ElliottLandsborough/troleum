@@ -259,15 +259,10 @@ func collectGovAPIStats(now time.Time) govAPIInfo {
 func collectTimerStats(now time.Time) timersInfo {
 	enrichmentScheduled, enrichmentNext := getEnrichmentTimerSnapshot()
 
-	cycleTimeMutex.RLock()
-	lastPrices := lastPricesCycleComplete
-	lastStations := lastStationsCycleComplete
-	cycleTimeMutex.RUnlock()
-
 	return timersInfo{
 		Enrichment:            buildScheduledTimerInfo(enrichmentScheduled, enrichmentNext, now),
-		PricesCycleCooldown:   buildCooldownInfo(lastPrices, pricesCycleCooldown, now),
-		StationsCycleCooldown: buildCooldownInfo(lastStations, stationsCycleCooldown, now),
+		PricesCycleCooldown:   buildCooldownInfo(pricesFeed.lastCompleted(), pricesFeed.cycleCooldown, now),
+		StationsCycleCooldown: buildCooldownInfo(stationsFeed.lastCompleted(), stationsFeed.cycleCooldown, now),
 	}
 }
 
@@ -322,8 +317,8 @@ func collectRuntimeStats(now time.Time) runtimeInfo {
 
 	return runtimeInfo{
 		RetryQueueLength:            globalRetryQueue.Len(),
-		PricesMaxPagesPerCycleCap:   getDynamicMaxPagesPerCycle(false),
-		StationsMaxPagesPerCycleCap: getDynamicMaxPagesPerCycle(true),
+		PricesMaxPagesPerCycleCap:   pricesFeed.maxPages(),
+		StationsMaxPagesPerCycleCap: stationsFeed.maxPages(),
 		ProcessStartedAt:            runtimeStatsProcessStartedAt.UTC().Format(time.RFC3339),
 		ProcessUptimeSeconds:        int64(uptime.Seconds()),
 		ProcessUptimeHuman:          uptime.Round(time.Second).String(),

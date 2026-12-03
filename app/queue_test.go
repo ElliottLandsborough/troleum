@@ -30,9 +30,9 @@ func TestRetryQueueAddGetHasRequests(t *testing.T) {
 		t.Fatal("expected empty queue")
 	}
 
-	rq.AddRequest(1, true)
-	rq.AddRequest(1, true)
-	rq.AddRequest(2, false)
+	rq.AddRequest(1, stationsFeed)
+	rq.AddRequest(1, stationsFeed)
+	rq.AddRequest(2, pricesFeed)
 
 	if len(rq.requests) != 2 {
 		t.Fatalf("expected duplicate request to be ignored, got %d requests", len(rq.requests))
@@ -42,24 +42,15 @@ func TestRetryQueueAddGetHasRequests(t *testing.T) {
 	}
 
 	first, ok := rq.GetNextRequest()
-	if !ok || first.PageNum != 1 || !first.IsStations {
+	if !ok || first.PageNum != 1 || first.Feed != stationsFeed {
 		t.Fatalf("unexpected first request: %#v, ok=%v", first, ok)
 	}
 	second, ok := rq.GetNextRequest()
-	if !ok || second.PageNum != 2 || second.IsStations {
+	if !ok || second.PageNum != 2 || second.Feed != pricesFeed {
 		t.Fatalf("unexpected second request: %#v, ok=%v", second, ok)
 	}
 	if _, ok := rq.GetNextRequest(); ok {
 		t.Fatal("expected queue to be empty after draining")
-	}
-}
-
-func TestGetRequestType(t *testing.T) {
-	if got := getRequestType(true); got != "STATIONS" {
-		t.Fatalf("expected STATIONS, got %q", got)
-	}
-	if got := getRequestType(false); got != "PRICES" {
-		t.Fatalf("expected PRICES, got %q", got)
 	}
 }
 
@@ -94,8 +85,8 @@ func TestRetryFetchStationsPageStatusHandling(t *testing.T) {
 				}, nil
 			}))
 
-			if got := retryFetchStationsPage(client, 1); got != tt.want {
-				t.Fatalf("retryFetchStationsPage() = %v, want %v", got, tt.want)
+			if got := stationsFeed.retryPageFromAPI(client, 1); got != tt.want {
+				t.Fatalf("stationsFeed.retryPageFromAPI() = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -122,8 +113,8 @@ func TestRetryFetchPricesPageStatusHandling(t *testing.T) {
 				}, nil
 			}))
 
-			if got := retryFetchPricesPage(client, 1); got != tt.want {
-				t.Fatalf("retryFetchPricesPage() = %v, want %v", got, tt.want)
+			if got := pricesFeed.retryPageFromAPI(client, 1); got != tt.want {
+				t.Fatalf("pricesFeed.retryPageFromAPI() = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -148,10 +139,10 @@ func TestRetryFetchPagesSuccessStoresCachedPages(t *testing.T) {
 		}, nil
 	}))
 
-	if !retryFetchStationsPage(client, 1) {
+	if !stationsFeed.retryPageFromAPI(client, 1) {
 		t.Fatal("expected retryFetchStationsPage success")
 	}
-	if !retryFetchPricesPage(client, 1) {
+	if !pricesFeed.retryPageFromAPI(client, 1) {
 		t.Fatal("expected retryFetchPricesPage success")
 	}
 
@@ -173,20 +164,20 @@ func TestRetryFetchPagesSuccessStoresCachedPages(t *testing.T) {
 func TestRetryWorkerRequeuesWhenCycleLimitApplies(t *testing.T) {
 	originalQueue := globalRetryQueue
 	originalTickAfter := retryWorkerTickAfter
-	originalStationsProcessor := retryStationsProcessor
-	originalPricesProcessor := retryPricesProcessor
-	originalLastStations := lastStationsCycleComplete
+	originalStationsProcessor := stationsFeed.retryPage
+	originalPricesProcessor := pricesFeed.retryPage
+	originalLastStations := stationsFeed.lastCycleComplete
 
 	t.Cleanup(func() {
 		globalRetryQueue = originalQueue
 		retryWorkerTickAfter = originalTickAfter
-		retryStationsProcessor = originalStationsProcessor
-		retryPricesProcessor = originalPricesProcessor
-		lastStationsCycleComplete = originalLastStations
+		stationsFeed.retryPage = originalStationsProcessor
+		pricesFeed.retryPage = originalPricesProcessor
+		stationsFeed.lastCycleComplete = originalLastStations
 	})
 
-	globalRetryQueue = &RetryQueue{requests: []RetryRequest{{PageNum: 9, IsStations: true, AttemptCount: 1}}}
-	lastStationsCycleComplete = time.Now()
+	globalRetryQueue = &RetryQueue{requests: []RetryRequest{{PageNum: 9, Feed: stationsFeed, AttemptCount: 1}}}
+	stationsFeed.lastCycleComplete = time.Now()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	callCount := 0
@@ -217,37 +208,37 @@ func TestRetryWorkerProcessOutcomeBranches(t *testing.T) {
 	tests := []struct {
 		name              string
 		initialAttempt    int
-		isStations        bool
+		feed              *feed
 		processorResult   bool
 		wantQueueLen      int
 		wantAttemptQueued int
 	}{
-		{name: "success drains queue", initialAttempt: 1, isStations: true, processorResult: true, wantQueueLen: 0},
-		{name: "failure requeues with increment", initialAttempt: 1, isStations: true, processorResult: false, wantQueueLen: 1, wantAttemptQueued: 2},
-		{name: "failure at attempt 3 gives up", initialAttempt: 3, isStations: false, processorResult: false, wantQueueLen: 0},
+		{name: "success drains queue", initialAttempt: 1, feed: stationsFeed, processorResult: true, wantQueueLen: 0},
+		{name: "failure requeues with increment", initialAttempt: 1, feed: stationsFeed, processorResult: false, wantQueueLen: 1, wantAttemptQueued: 2},
+		{name: "failure at attempt 3 gives up", initialAttempt: 3, feed: pricesFeed, processorResult: false, wantQueueLen: 0},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			originalQueue := globalRetryQueue
 			originalTickAfter := retryWorkerTickAfter
-			originalStationsProcessor := retryStationsProcessor
-			originalPricesProcessor := retryPricesProcessor
-			originalLastStations := lastStationsCycleComplete
-			originalLastPrices := lastPricesCycleComplete
+			originalStationsProcessor := stationsFeed.retryPage
+			originalPricesProcessor := pricesFeed.retryPage
+			originalLastStations := stationsFeed.lastCycleComplete
+			originalLastPrices := pricesFeed.lastCycleComplete
 
 			t.Cleanup(func() {
 				globalRetryQueue = originalQueue
 				retryWorkerTickAfter = originalTickAfter
-				retryStationsProcessor = originalStationsProcessor
-				retryPricesProcessor = originalPricesProcessor
-				lastStationsCycleComplete = originalLastStations
-				lastPricesCycleComplete = originalLastPrices
+				stationsFeed.retryPage = originalStationsProcessor
+				pricesFeed.retryPage = originalPricesProcessor
+				stationsFeed.lastCycleComplete = originalLastStations
+				pricesFeed.lastCycleComplete = originalLastPrices
 			})
 
-			globalRetryQueue = &RetryQueue{requests: []RetryRequest{{PageNum: 11, IsStations: tt.isStations, AttemptCount: tt.initialAttempt}}}
-			lastStationsCycleComplete = time.Time{}
-			lastPricesCycleComplete = time.Time{}
+			globalRetryQueue = &RetryQueue{requests: []RetryRequest{{PageNum: 11, Feed: tt.feed, AttemptCount: tt.initialAttempt}}}
+			stationsFeed.lastCycleComplete = time.Time{}
+			pricesFeed.lastCycleComplete = time.Time{}
 
 			ctx, cancel := context.WithCancel(context.Background())
 			tickFired := false
@@ -260,11 +251,11 @@ func TestRetryWorkerProcessOutcomeBranches(t *testing.T) {
 				return ch
 			}
 
-			retryStationsProcessor = func(*OAuthClient, int) bool {
+			stationsFeed.retryPage = func(*OAuthClient, int) bool {
 				cancel()
 				return tt.processorResult
 			}
-			retryPricesProcessor = func(*OAuthClient, int) bool {
+			pricesFeed.retryPage = func(*OAuthClient, int) bool {
 				cancel()
 				return tt.processorResult
 			}
@@ -313,15 +304,15 @@ func TestRetryWorkerNoRequestsLoopThenCancel(t *testing.T) {
 func TestRetryWorkerRequeuesWhenPricesLimitApplies(t *testing.T) {
 	originalQueue := globalRetryQueue
 	originalTickAfter := retryWorkerTickAfter
-	originalLastPrices := lastPricesCycleComplete
+	originalLastPrices := pricesFeed.lastCycleComplete
 	t.Cleanup(func() {
 		globalRetryQueue = originalQueue
 		retryWorkerTickAfter = originalTickAfter
-		lastPricesCycleComplete = originalLastPrices
+		pricesFeed.lastCycleComplete = originalLastPrices
 	})
 
-	globalRetryQueue = &RetryQueue{requests: []RetryRequest{{PageNum: 5, IsStations: false, AttemptCount: 1}}}
-	lastPricesCycleComplete = time.Now()
+	globalRetryQueue = &RetryQueue{requests: []RetryRequest{{PageNum: 5, Feed: pricesFeed, AttemptCount: 1}}}
+	pricesFeed.lastCycleComplete = time.Now()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	callCount := 0
@@ -348,17 +339,17 @@ func TestRetryWorkerRequeuesWhenPricesLimitApplies(t *testing.T) {
 func TestRetryWorkerContextDoneWhileWaitingRateLimiter(t *testing.T) {
 	originalQueue := globalRetryQueue
 	originalTickAfter := retryWorkerTickAfter
-	originalStationsProcessor := retryStationsProcessor
-	originalLastStations := lastStationsCycleComplete
+	originalStationsProcessor := stationsFeed.retryPage
+	originalLastStations := stationsFeed.lastCycleComplete
 	t.Cleanup(func() {
 		globalRetryQueue = originalQueue
 		retryWorkerTickAfter = originalTickAfter
-		retryStationsProcessor = originalStationsProcessor
-		lastStationsCycleComplete = originalLastStations
+		stationsFeed.retryPage = originalStationsProcessor
+		stationsFeed.lastCycleComplete = originalLastStations
 	})
 
-	globalRetryQueue = &RetryQueue{requests: []RetryRequest{{PageNum: 12, IsStations: true, AttemptCount: 1}}}
-	lastStationsCycleComplete = time.Time{}
+	globalRetryQueue = &RetryQueue{requests: []RetryRequest{{PageNum: 12, Feed: stationsFeed, AttemptCount: 1}}}
+	stationsFeed.lastCycleComplete = time.Time{}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	tickFired := false
@@ -372,7 +363,7 @@ func TestRetryWorkerContextDoneWhileWaitingRateLimiter(t *testing.T) {
 	}
 
 	processorCalled := false
-	retryStationsProcessor = func(*OAuthClient, int) bool {
+	stationsFeed.retryPage = func(*OAuthClient, int) bool {
 		processorCalled = true
 		return true
 	}
@@ -400,7 +391,7 @@ func TestRetryFetchStationsPageBodyReadError(t *testing.T) {
 		}, nil
 	}))
 
-	if got := retryFetchStationsPage(client, 10); got {
+	if got := stationsFeed.retryPageFromAPI(client, 10); got {
 		t.Fatal("expected false when stations response body read fails")
 	}
 }
@@ -414,7 +405,7 @@ func TestRetryFetchPricesPageBodyReadError(t *testing.T) {
 		}, nil
 	}))
 
-	if got := retryFetchPricesPage(client, 10); got {
+	if got := pricesFeed.retryPageFromAPI(client, 10); got {
 		t.Fatal("expected false when prices response body read fails")
 	}
 }
@@ -432,10 +423,10 @@ func TestRetryFetchPagesZeroNodeIDStillSucceed(t *testing.T) {
 		}, nil
 	}))
 
-	if !retryFetchStationsPage(client, 20) {
+	if !stationsFeed.retryPageFromAPI(client, 20) {
 		t.Fatal("expected stations retry fetch to succeed for zero-node page")
 	}
-	if !retryFetchPricesPage(client, 20) {
+	if !pricesFeed.retryPageFromAPI(client, 20) {
 		t.Fatal("expected prices retry fetch to succeed for zero-node page")
 	}
 
@@ -471,10 +462,10 @@ func TestRetryFetchPagesSaveErrorReturnsFalse(t *testing.T) {
 		}, nil
 	}))
 
-	if got := retryFetchStationsPage(client, 30); got {
+	if got := stationsFeed.retryPageFromAPI(client, 30); got {
 		t.Fatal("expected false when stations savePageJSON fails")
 	}
-	if got := retryFetchPricesPage(client, 30); got {
+	if got := pricesFeed.retryPageFromAPI(client, 30); got {
 		t.Fatal("expected false when prices savePageJSON fails")
 	}
 }

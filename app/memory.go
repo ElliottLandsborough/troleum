@@ -29,6 +29,7 @@ type PricePageCache struct {
 const (
 	initialStationCapacity = 12000
 	initialPageCacheCap    = 64
+	NodeIDCountThreshold   = 500 // pages with fewer node_ids than this are logged as low
 )
 
 // Keep startup capacity close to expected live data to avoid oversized backing arrays.
@@ -195,7 +196,8 @@ func StoreJSONPageInMemory(pageNum int, jsonString string, requestType RequestTy
 	}
 }
 
-// This function will take a global slice, a mutex, and an integer
+// ClearCachedPageDataAbovePageNum deletes every cached page numbered above
+// pageNum. The caller must hold the map's mutex.
 func ClearCachedPageDataAbovePageNum[T any](responseCache map[int]T, requestType RequestType, pageNum int) {
 	log.Printf("[CACHE] Clearing cached page data above page %d of type %s", pageNum, requestType)
 	for key := range responseCache {

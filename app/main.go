@@ -9,16 +9,7 @@ import (
 	"time"
 )
 
-// RequestType represents the type of API request
-type RequestType string
-
-const (
-	RequestTypeStationsPage RequestType = "stations_page"
-	RequestTypePricesPage   RequestType = "prices_page"
-	JSONPreviewLength                   = 100 // Limit for previewing JSON data in logs and database
-	NodeIDCountThreshold                = 500 // Threshold for considering a page to be 'full' of data
-	GovAPIStatsLogInterval              = 5 * time.Minute
-)
+const GovAPIStatsLogInterval = 5 * time.Minute
 
 var (
 	mainWithCancel                      = context.WithCancel
@@ -33,8 +24,7 @@ var (
 	mainNewOAuthClient                  = NewOAuthClient
 	mainStartGovAPIStatsLogger          = startGovAPIStatsLogger
 	mainNewTicker                       = time.NewTicker
-	mainContinuousFetchStations         = continuousFetchStations
-	mainContinuousFetchPrices           = continuousFetchPrices
+	mainRunFeed                         = (*feed).run
 	mainContinuousUpdateCachedFuelTypes = continuousUpdateCachedFuelTypes
 	mainRetryWorker                     = retryWorker
 	mainSleep                           = time.Sleep
@@ -85,11 +75,10 @@ func main() {
 	// rateLimiter := time.NewTicker(10 * time.Second)
 	defer rateLimiter.Stop()
 
-	// Start continuous fetching in a goroutine
-	go mainContinuousFetchStations(ctx, client, rateLimiter)
-
-	// Start continuous fetching of prices in a goroutine
-	go mainContinuousFetchPrices(ctx, client, rateLimiter)
+	// One worker per feed (stations, prices), sharing the rate limiter
+	for _, f := range allFeeds {
+		go mainRunFeed(f, ctx, client, rateLimiter)
+	}
 
 	// Start continuous fuel types cache updates in a goroutine
 	go mainContinuousUpdateCachedFuelTypes(ctx)

@@ -120,10 +120,8 @@ func resetGlobalMemoryStateForTest() {
 
 	setActiveOAuthClient(nil)
 
-	dynamicMaxPagesMutex.Lock()
-	pricesMaxPagesPerCycleCap = defaultMaxPagesPerCycle
-	stationsMaxPagesPerCycleCap = defaultMaxPagesPerCycle
-	dynamicMaxPagesMutex.Unlock()
+	pricesFeed.maxPagesPerCycle = defaultMaxPagesPerCycle
+	stationsFeed.maxPagesPerCycle = defaultMaxPagesPerCycle
 }
 
 func TestPriceStationGetNodeID(t *testing.T) {

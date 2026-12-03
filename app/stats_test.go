@@ -171,18 +171,14 @@ func TestCollectTimerStatsAndRuntimeStats(t *testing.T) {
 	enrichmentNextRunAt = now.Add(30 * time.Minute)
 	enrichmentTimerMutex.Unlock()
 
-	cycleTimeMutex.Lock()
-	lastPricesCycleComplete = now.Add(-(pricesCycleCooldown - time.Minute))
-	lastStationsCycleComplete = now.Add(-70 * time.Minute)
-	cycleTimeMutex.Unlock()
+	pricesFeed.lastCycleComplete = now.Add(-(pricesCycleCooldown - time.Minute))
+	stationsFeed.lastCycleComplete = now.Add(-70 * time.Minute)
 
-	dynamicMaxPagesMutex.Lock()
-	pricesMaxPagesPerCycleCap = 17
-	stationsMaxPagesPerCycleCap = 22
-	dynamicMaxPagesMutex.Unlock()
+	pricesFeed.maxPagesPerCycle = 17
+	stationsFeed.maxPagesPerCycle = 22
 
 	globalRetryQueue.mu.Lock()
-	globalRetryQueue.requests = []RetryRequest{{PageNum: 9, IsStations: true}}
+	globalRetryQueue.requests = []RetryRequest{{PageNum: 9, Feed: stationsFeed}}
 	globalRetryQueue.mu.Unlock()
 
 	timerStats := collectTimerStats(now)

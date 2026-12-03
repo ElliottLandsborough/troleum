@@ -11,6 +11,8 @@ import (
 	"strings"
 )
 
+const JSONPreviewLength = 100 // characters of a bad payload to include in error messages
+
 // writeJSONPretty writes data as pretty-printed JSON when in debug mode
 func writeJSONPretty(w http.ResponseWriter, data interface{}) error {
 	w.Header().Set("Content-Type", "application/json")
@@ -57,6 +59,8 @@ func (f *FlexFloat) UnmarshalJSON(data []byte) error {
 	*f = FlexFloat(num)
 	return nil
 }
+
+// savePageJSON writes a raw API page to json/<logName>_page_<n>.json.
 func savePageJSON(jsonString string, pageNumber int, logName string) (string, error) {
 	dir := "json"
 	filename := fmt.Sprintf("%s_page_%d.json", logName, pageNumber)
@@ -120,7 +124,8 @@ func processJSONArray[T any](jsonData json.RawMessage, pageNum int, dataType Req
 	return result, nil
 }
 
-// loadDataFromJSONFiles loads data from existing JSON files into memory on startup
+// loadDataFromJSONFiles loads the cached page files (e.g. json/prices_page_3.json)
+// into memory on startup.
 func loadDataFromJSONFiles() {
 	entries, err := os.ReadDir("json")
 	if err != nil {
@@ -132,53 +137,37 @@ func loadDataFromJSONFiles() {
 		if entry.IsDir() {
 			continue
 		}
-
-		name := entry.Name()
-		if strings.HasPrefix(name, "stations_page_") && strings.HasSuffix(name, ".json") {
-			pageNumStr := strings.TrimSuffix(strings.TrimPrefix(name, "stations_page_"), ".json")
-			pageNum, err := strconv.Atoi(pageNumStr)
-			if err != nil {
-				log.Printf("[STARTUP] Error parsing page number from filename %s: %v", name, err)
-				continue
+		for _, f := range allFeeds {
+			if loadCachedPageFile(f, entry.Name()) {
+				break
 			}
-
-			filePath := filepath.Join("json", name)
-			log.Printf("[STARTUP] Loading stations page %d from file: %s", pageNum, filePath)
-			content, err := os.ReadFile(filePath)
-			if err != nil {
-				log.Printf("[STARTUP] Error reading stations from file %s: %v", filePath, err)
-				continue
-			}
-
-			contentString := string(content)
-
-			nodeIdCount := strings.Count(contentString, "node_id")
-
-			// Store the stations data in memory
-			StoreJSONPageInMemory(pageNum, contentString, RequestTypeStationsPage, nodeIdCount)
-		} else if strings.HasPrefix(name, "prices_page_") && strings.HasSuffix(name, ".json") {
-			pageNumStr := strings.TrimSuffix(strings.TrimPrefix(name, "prices_page_"), ".json")
-			pageNum, err := strconv.Atoi(pageNumStr)
-			if err != nil {
-				log.Printf("[STARTUP] Error parsing page number from filename %s: %v", name, err)
-				continue
-			}
-
-			filePath := filepath.Join("json", name)
-			log.Printf("[STARTUP] Loading prices page %d from file: %s", pageNum, filePath)
-			content, err := os.ReadFile(filePath)
-			if err != nil {
-				log.Printf("[STARTUP] Error reading prices from file %s: %v", filePath, err)
-				continue
-			}
-
-			contentString := string(content)
-
-			nodeIdCount := strings.Count(contentString, "node_id")
-
-			// Store the prices data in memory
-			StoreJSONPageInMemory(pageNum, contentString, RequestTypePricesPage, nodeIdCount)
-
 		}
 	}
+}
+
+// loadCachedPageFile loads name into memory if it is one of f's page files,
+// and reports whether it was (even if loading it failed).
+func loadCachedPageFile(f *feed, name string) bool {
+	prefix := f.name + "_page_"
+	if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, ".json") {
+		return false
+	}
+
+	pageNum, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(name, prefix), ".json"))
+	if err != nil {
+		log.Printf("[STARTUP] Error parsing page number from filename %s: %v", name, err)
+		return true
+	}
+
+	filePath := filepath.Join("json", name)
+	log.Printf("[STARTUP] Loading %s page %d from file: %s", f.name, pageNum, filePath)
+	content, err := os.ReadFile(filePath)
+	if err != nil {
+		log.Printf("[STARTUP] Error reading %s from file %s: %v", f.name, filePath, err)
+		return true
+	}
+
+	contentString := string(content)
+	StoreJSONPageInMemory(pageNum, contentString, f.requestType, strings.Count(contentString, "node_id"))
+	return true
 }

@@ -7,10 +7,8 @@ import (
 )
 
 type Config struct {
-	TokenURL      string
 	ClientID      string
 	ClientSecret  string
-	Scope         string
 	GovAPIEnabled bool
 }
 

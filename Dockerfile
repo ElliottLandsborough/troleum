@@ -15,6 +15,7 @@ RUN go mod download
 COPY app/config.go /app/
 COPY app/coordinates.go /app/
 COPY app/debug.go /app/
+COPY app/feed.go /app/
 COPY app/govApi.go /app/
 COPY app/json.go /app/
 COPY app/main.go /app/
