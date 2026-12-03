@@ -14,8 +14,9 @@ type Station struct {
 	TradingName               string `json:"trading_name"`
 	IsSameTradingAndBrandName bool   `json:"is_same_trading_and_brand_name"`
 	BrandName                 string `json:"brand_name"`
-	// TemporaryClosure            bool         `json:"temporary_closure"`
-	// PermanentClosure            *bool        `json:"permanent_closure"`
+	TemporaryClosure          bool   `json:"temporary_closure"`
+	// PermanentClosure is null in the feed for most stations; null reads as false.
+	PermanentClosure bool `json:"permanent_closure"`
 	// PermanentClosureDate        *string      `json:"permanent_closure_date"`
 	// IsMotorwayServiceStation    bool         `json:"is_motorway_service_station"`
 	// IsSupermarketServiceStation bool         `json:"is_supermarket_service_station"`
@@ -24,6 +25,12 @@ type Station struct {
 	// OpeningTimes                OpeningTimes `json:"opening_times"`
 	FuelTypes []string `json:"fuel_types"`
 	Distance  float64  `json:"distance,omitempty"` // Distance in miles from a given location, calculated on the fly
+}
+
+// isClosed reports whether the feed marks the station as closed, for now or
+// for good. Closed stations are kept in the store but never served.
+func (s *Station) isClosed() bool {
+	return s.TemporaryClosure || s.PermanentClosure
 }
 
 type Location struct {

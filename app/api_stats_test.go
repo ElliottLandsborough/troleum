@@ -65,6 +65,7 @@ func TestCollectMemoryStats(t *testing.T) {
 		{NodeID: "s1", FuelPrices: []FuelPrice{{FuelType: "E10", Price: 145.9}, {FuelType: "B7", Price: 154.9}}},
 		{NodeID: "s2", FuelPrices: []FuelPrice{{FuelType: "E5", Price: 159.9}}},
 	}
+	priceStationsIndex = map[string]int{"s1": 0, "s2": 1}
 	priceStationsMutex.Unlock()
 
 	fuelTypesCacheMutex.Lock()
@@ -89,6 +90,12 @@ func TestCollectMemoryStats(t *testing.T) {
 	if stats.StationPriceEntriesCount != 3 {
 		t.Fatalf("expected 3 station price entries, got %d", stats.StationPriceEntriesCount)
 	}
+	if stats.ClosedStationsCount != 0 {
+		t.Fatalf("expected no closed stations, got %d", stats.ClosedStationsCount)
+	}
+	if stats.OpenStationsWithoutPricesCount != 1 {
+		t.Fatalf("expected 1 open station without prices (s3), got %d", stats.OpenStationsWithoutPricesCount)
+	}
 	if stats.StationLocationsCount != 3 {
 		t.Fatalf("expected station locations count to match the 3 stations, got %d", stats.StationLocationsCount)
 	}
@@ -103,6 +110,33 @@ func TestCollectMemoryStats(t *testing.T) {
 	}
 	if stats.OldestCachedPageAgeSeconds < 1799 || stats.OldestCachedPageAgeSeconds > 1801 {
 		t.Fatalf("expected oldest cached page age around 1800s, got %d", stats.OldestCachedPageAgeSeconds)
+	}
+}
+
+func TestCollectMemoryStatsClosedAndUnpricedStations(t *testing.T) {
+	resetGlobalMemoryStateForTest()
+	t.Cleanup(resetGlobalMemoryStateForTest)
+
+	mergeStations([]Station{
+		{NodeID: "priced"},
+		{NodeID: "no-price-record"},
+		{NodeID: "empty-prices"},
+		{NodeID: "closed-unpriced", TemporaryClosure: true},
+		{NodeID: "closed-priced", PermanentClosure: true},
+	})
+	mergePriceStations([]PriceStation{
+		{NodeID: "priced", FuelPrices: []FuelPrice{{FuelType: "E10", Price: 145.9}}},
+		{NodeID: "empty-prices"},
+		{NodeID: "closed-priced", FuelPrices: []FuelPrice{{FuelType: "E10", Price: 145.9}}},
+	})
+
+	stats := collectMemoryStats(time.Now())
+	if stats.ClosedStationsCount != 2 {
+		t.Errorf("expected 2 closed stations, got %d", stats.ClosedStationsCount)
+	}
+	// Closed stations are not shown, so they don't count as missing prices.
+	if stats.OpenStationsWithoutPricesCount != 2 {
+		t.Errorf("expected 2 open stations without prices, got %d", stats.OpenStationsWithoutPricesCount)
 	}
 }
 
@@ -171,6 +205,7 @@ func TestCollectTimerStatsAndRuntimeStats(t *testing.T) {
 	enrichmentTimerMutex.Unlock()
 
 	pricesFeed.lastCycleComplete = now.Add(-(pricesCycleCooldown - time.Minute))
+	pricesFeed.lastCycleDuration = 95 * time.Second
 	stationsFeed.lastCycleComplete = now.Add(-70 * time.Minute)
 
 	pricesFeed.maxPagesPerCycle = 17
@@ -192,6 +227,9 @@ func TestCollectTimerStatsAndRuntimeStats(t *testing.T) {
 	}
 	if !timerStats.StationsCycleCooldown.InCooldown {
 		t.Fatal("expected stations cycle to still be in cooldown")
+	}
+	if got := timerStats.PricesCycleCooldown; got.LastCycleDurationSeconds != 95 || got.LastCycleDurationHuman != "1m35s" {
+		t.Fatalf("expected prices last cycle 95s (1m35s), got %d (%q)", got.LastCycleDurationSeconds, got.LastCycleDurationHuman)
 	}
 
 	runtimeStats := collectRuntimeStats(now)

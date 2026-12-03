@@ -8,8 +8,12 @@ import (
 	"slices"
 )
 
-// matches reports whether s passes q's fuel type and bounding box filters.
+// matches reports whether s is open and passes q's fuel type and bounding
+// box filters.
 func (q stationsQuery) matches(s *Station) bool {
+	if s.isClosed() {
+		return false
+	}
 	if q.fuelType != "" && !slices.Contains(s.FuelTypes, q.fuelType) {
 		return false
 	}

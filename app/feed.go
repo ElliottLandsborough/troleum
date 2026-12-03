@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	stationsCycleCooldown = 6 * time.Hour
+	stationsCycleCooldown = 3 * time.Hour
 	pricesCycleCooldown   = 5 * time.Minute
 
 	// A cycle ends early after this many skipped pages in a row.
@@ -82,6 +82,7 @@ type feed struct {
 
 	mu                sync.RWMutex
 	lastCycleComplete time.Time
+	lastCycleDuration time.Duration // how long the last completed cycle took, from page 1
 	maxPagesPerCycle  int
 	retryAfter        time.Duration // Retry-After from the last 429/5xx, used once by run
 	backoffUntil      time.Time     // end of the current failure backoff, if any
@@ -141,9 +142,20 @@ func (f *feed) lastCompleted() time.Time {
 	return f.lastCycleComplete
 }
 
-func (f *feed) markCycleComplete() {
+// lastCycle returns when the last cycle completed and how long it took (both
+// zero before the first cycle completes).
+func (f *feed) lastCycle() (completedAt time.Time, duration time.Duration) {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return f.lastCycleComplete, f.lastCycleDuration
+}
+
+// markCycleComplete records that the cycle that began at startedAt is done.
+func (f *feed) markCycleComplete(startedAt time.Time) {
+	now := time.Now()
 	f.mu.Lock()
-	f.lastCycleComplete = time.Now()
+	f.lastCycleComplete = now
+	f.lastCycleDuration = now.Sub(startedAt)
 	f.mu.Unlock()
 }
 
@@ -248,7 +260,7 @@ func (f *feed) run(ctx context.Context, client *OAuthClient, rateLimiter *time.T
 	consecutiveFailures := 0
 
 	restartCycle := func(format string, args ...any) {
-		f.markCycleComplete()
+		f.markCycleComplete(cycleStartTime)
 		f.logf(format, args...)
 		currentPage = 1
 		consecutiveSkippedPages = 0

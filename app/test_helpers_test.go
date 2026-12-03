@@ -132,6 +132,7 @@ func resetGlobalMemoryStateForTest() {
 		f.mu.Lock()
 		f.maxPagesPerCycle = defaultMaxPagesPerCycle
 		f.lastCycleComplete = time.Time{}
+		f.lastCycleDuration = 0
 		f.backoffUntil = time.Time{}
 		f.retryAfter = 0
 		f.mu.Unlock()

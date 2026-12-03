@@ -514,6 +514,31 @@ func TestStationsAPIHandlerUnknownFuelTypeMatchesNothing(t *testing.T) {
 	}
 }
 
+func TestStationsAPIHandlerOmitsClosedStations(t *testing.T) {
+	resetGlobalMemoryStateForTest()
+	t.Cleanup(resetGlobalMemoryStateForTest)
+	loc := Location{Latitude: 51.5, Longitude: -0.1}
+	mergeStations([]Station{
+		{NodeID: "open", Location: loc, FuelTypes: []string{"E10"}},
+		{NodeID: "temp", TemporaryClosure: true, Location: loc, FuelTypes: []string{"E10"}},
+		{NodeID: "perm", PermanentClosure: true, Location: loc, FuelTypes: []string{"E10"}},
+	})
+
+	for _, query := range []string{"", "fuel_type=E10", "lat=51.5&lng=-0.1", "bbox=51,-1,52,1"} {
+		w := httptest.NewRecorder()
+		stationsAPIHandler(w, httptest.NewRequest(http.MethodGet, "/api/stations?"+query, nil))
+		var resp struct {
+			Data []BrowserStation `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("%q: decode: %v", query, err)
+		}
+		if len(resp.Data) != 1 || resp.Data[0].ID != "open" {
+			t.Fatalf("%q: expected only the open station, got %+v", query, resp.Data)
+		}
+	}
+}
+
 // Query values must not reach the log before they are validated: a newline
 // in one would let a request forge log lines.
 func TestStationsAPIHandlerDoesNotLogUnvalidatedInput(t *testing.T) {

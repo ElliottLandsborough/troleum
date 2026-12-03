@@ -67,3 +67,29 @@ func TestFlexFloatNullCoordinateDropsOnlyThatStation(t *testing.T) {
 		t.Fatalf("expected only the station with real coordinates, got %#v", stations)
 	}
 }
+
+func TestStationClosureFieldsDecode(t *testing.T) {
+	for _, tt := range []struct {
+		json       string
+		temporary  bool
+		permanent  bool
+		wantClosed bool
+	}{
+		{`{"temporary_closure":false,"permanent_closure":null}`, false, false, false},
+		{`{"temporary_closure":false,"permanent_closure":false}`, false, false, false},
+		{`{}`, false, false, false},
+		{`{"temporary_closure":true,"permanent_closure":null}`, true, false, true},
+		{`{"temporary_closure":false,"permanent_closure":true}`, false, true, true},
+		// A closure date alone does not close a station: the feed has dates
+		// such as 2008-01-01 on stations that are trading.
+		{`{"temporary_closure":false,"permanent_closure":null,"permanent_closure_date":"2008-01-01T00:00:00.000Z"}`, false, false, false},
+	} {
+		var s Station
+		if err := json.Unmarshal([]byte(tt.json), &s); err != nil {
+			t.Fatalf("%s: %v", tt.json, err)
+		}
+		if s.TemporaryClosure != tt.temporary || s.PermanentClosure != tt.permanent || s.isClosed() != tt.wantClosed {
+			t.Errorf("%s: got temporary=%v permanent=%v closed=%v", tt.json, s.TemporaryClosure, s.PermanentClosure, s.isClosed())
+		}
+	}
+}

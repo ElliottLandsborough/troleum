@@ -11,7 +11,8 @@ import (
 )
 
 const (
-	statsWarnOldestStationsMemoryCacheAge = 12 * time.Hour
+	// Two missed stations cycles (stationsCycleCooldown).
+	statsWarnOldestStationsMemoryCacheAge = 6 * time.Hour
 	statsWarnOldestPricesMemoryCacheAge   = 15 * time.Minute
 	statsWarn403RatioPercent              = 20.0
 	statsWarn4xxRatioPercent              = 40.0
@@ -39,6 +40,8 @@ type healthInfo struct {
 
 type memoryInfo struct {
 	StationsCount                     int    `json:"stations_count"`
+	ClosedStationsCount               int    `json:"closed_stations_count"`
+	OpenStationsWithoutPricesCount    int    `json:"open_stations_without_prices_count"`
 	PriceStationsCount                int    `json:"price_stations_count"`
 	StationPriceEntriesCount          int    `json:"station_price_entries_count"`
 	StationLocationsCount             int    `json:"station_locations_count"`
@@ -85,6 +88,8 @@ type scheduledTimerInfo struct {
 
 type cooldownInfo struct {
 	LastCompletedAt             string `json:"last_completed_at,omitempty"`
+	LastCycleDurationSeconds    int64  `json:"last_cycle_duration_seconds"`
+	LastCycleDurationHuman      string `json:"last_cycle_duration_human,omitempty"`
 	CooldownDurationSeconds     int64  `json:"cooldown_duration_seconds"`
 	InCooldown                  bool   `json:"in_cooldown"`
 	NextEligibleRunAt           string `json:"next_eligible_run_at,omitempty"`
@@ -140,6 +145,12 @@ func statsAPIHandler(w http.ResponseWriter, r *http.Request) {
 func collectMemoryStats(now time.Time) memoryInfo {
 	stationsMutex.Lock()
 	stationsCount := len(stations)
+	openNodeIDs := make([]string, 0, stationsCount)
+	for i := range stations {
+		if !stations[i].isClosed() {
+			openNodeIDs = append(openNodeIDs, stations[i].NodeID)
+		}
+	}
 	stationsMutex.Unlock()
 
 	priceStationsMutex.Lock()
@@ -147,6 +158,13 @@ func collectMemoryStats(now time.Time) memoryInfo {
 	priceEntryCount := 0
 	for _, station := range priceStations {
 		priceEntryCount += len(station.FuelPrices)
+	}
+	// Open stations the map shows without a single price.
+	openWithoutPrices := 0
+	for _, nodeID := range openNodeIDs {
+		if idx, ok := priceStationsIndex[nodeID]; !ok || len(priceStations[idx].FuelPrices) == 0 {
+			openWithoutPrices++
+		}
 	}
 	priceStationsMutex.Unlock()
 
@@ -164,6 +182,8 @@ func collectMemoryStats(now time.Time) memoryInfo {
 
 	return memoryInfo{
 		StationsCount:                     stationsCount,
+		ClosedStationsCount:               stationsCount - len(openNodeIDs),
+		OpenStationsWithoutPricesCount:    openWithoutPrices,
 		PriceStationsCount:                priceStationsCount,
 		StationPriceEntriesCount:          priceEntryCount,
 		StationLocationsCount:             stationsCount, // every station has a location; kept for /api/stats compatibility
@@ -242,8 +262,8 @@ func collectTimerStats(now time.Time) timersInfo {
 
 	return timersInfo{
 		Enrichment:            buildScheduledTimerInfo(enrichmentScheduled, enrichmentNext, now),
-		PricesCycleCooldown:   buildCooldownInfo(pricesFeed.lastCompleted(), pricesFeed.cycleCooldown, now),
-		StationsCycleCooldown: buildCooldownInfo(stationsFeed.lastCompleted(), stationsFeed.cycleCooldown, now),
+		PricesCycleCooldown:   buildFeedCooldownInfo(pricesFeed, now),
+		StationsCycleCooldown: buildFeedCooldownInfo(stationsFeed, now),
 	}
 }
 
@@ -263,6 +283,16 @@ func buildScheduledTimerInfo(isScheduled bool, nextRunAt time.Time, now time.Tim
 		SecondsUntilNextRun: int64(remaining.Seconds()),
 		HumanUntilNextRun:   remaining.Round(time.Second).String(),
 	}
+}
+
+func buildFeedCooldownInfo(f *feed, now time.Time) cooldownInfo {
+	completedAt, duration := f.lastCycle()
+	info := buildCooldownInfo(completedAt, f.cycleCooldown, now)
+	if !completedAt.IsZero() {
+		info.LastCycleDurationSeconds = int64(duration.Seconds())
+		info.LastCycleDurationHuman = duration.Round(time.Second).String()
+	}
+	return info
 }
 
 func buildCooldownInfo(lastCompletedAt time.Time, cooldown time.Duration, now time.Time) cooldownInfo {

@@ -26,6 +26,27 @@ func TestStationsQueryMatchesBoundingBox(t *testing.T) {
 	}
 }
 
+func TestStationsQueryNeverMatchesClosedStations(t *testing.T) {
+	inBox := Location{Latitude: 51.5, Longitude: -0.1}
+	q := stationsQuery{fuelType: "E10", hasBBox: true, minLat: 51.0, minLng: -0.5, maxLat: 52.0, maxLng: 0.5}
+	for _, tt := range []struct {
+		name    string
+		station Station
+		want    bool
+	}{
+		{"open", Station{Location: inBox, FuelTypes: []string{"E10"}}, true},
+		{"temporarily closed", Station{TemporaryClosure: true, Location: inBox, FuelTypes: []string{"E10"}}, false},
+		{"permanently closed", Station{PermanentClosure: true, Location: inBox, FuelTypes: []string{"E10"}}, false},
+	} {
+		if got := q.matches(&tt.station); got != tt.want {
+			t.Errorf("%s: matches = %v, want %v", tt.name, got, tt.want)
+		}
+		if got := (stationsQuery{}).matches(&tt.station); got != tt.want {
+			t.Errorf("%s with no filters: matches = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
 func TestStationsQueryMatchesFuelType(t *testing.T) {
 	q := stationsQuery{fuelType: "DIESEL"}
 	if !q.matches(&Station{FuelTypes: []string{"E10", "DIESEL"}}) {

@@ -19,12 +19,12 @@ func stubFeed(t *testing.T, f *feed) {
 	t.Helper()
 	origWait, origBackoff, origFetch, origRetry := f.cycleWait, f.backoffWait, f.fetchPage, f.retryPage
 	f.mu.Lock()
-	origLast, origMax, origRetryAfter, origBackoffUntil := f.lastCycleComplete, f.maxPagesPerCycle, f.retryAfter, f.backoffUntil
+	origLast, origDuration, origMax, origRetryAfter, origBackoffUntil := f.lastCycleComplete, f.lastCycleDuration, f.maxPagesPerCycle, f.retryAfter, f.backoffUntil
 	f.mu.Unlock()
 	t.Cleanup(func() {
 		f.cycleWait, f.backoffWait, f.fetchPage, f.retryPage = origWait, origBackoff, origFetch, origRetry
 		f.mu.Lock()
-		f.lastCycleComplete, f.maxPagesPerCycle, f.retryAfter, f.backoffUntil = origLast, origMax, origRetryAfter, origBackoffUntil
+		f.lastCycleComplete, f.lastCycleDuration, f.maxPagesPerCycle, f.retryAfter, f.backoffUntil = origLast, origDuration, origMax, origRetryAfter, origBackoffUntil
 		f.mu.Unlock()
 	})
 }
@@ -149,6 +149,22 @@ func TestFeedRunFinalPageCompletesCycle(t *testing.T) {
 		}
 		if f.lastCompleted().IsZero() {
 			t.Fatal("expected cycle to be marked complete")
+		}
+	})
+}
+
+func TestMarkCycleCompleteRecordsDuration(t *testing.T) {
+	forEachFeed(t, func(t *testing.T, f *feed) {
+		if completedAt, duration := f.lastCycle(); !completedAt.IsZero() || duration != 0 {
+			t.Fatalf("expected no last cycle yet, got %v after %v", completedAt, duration)
+		}
+		f.markCycleComplete(time.Now().Add(-90 * time.Second))
+		completedAt, duration := f.lastCycle()
+		if completedAt.IsZero() {
+			t.Fatal("expected a completion time")
+		}
+		if duration < 90*time.Second || duration > 95*time.Second {
+			t.Fatalf("expected a cycle of about 90s, got %v", duration)
 		}
 	})
 }
