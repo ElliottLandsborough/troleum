@@ -977,6 +977,29 @@ function getSortedPrices(prices) {
     return [...prices].sort((left, right) => compareFuelTypes(left.fuel_type, right.fuel_type));
 }
 
+// updateMapKey shows the colour key while the pins are coloured by the price
+// of a fuel, and its "out of date" entry only when a grey pin is in view.
+function updateMapKey(selectedFuelType, colorByPinId) {
+    const key = document.getElementById('map-key');
+    if (!key) {
+        return;
+    }
+
+    key.hidden = !selectedFuelType;
+    if (!selectedFuelType) {
+        return;
+    }
+
+    const title = document.getElementById('map-key-title');
+    if (title) {
+        title.textContent = `${getFuelTypeLabel(selectedFuelType)} prices in view`;
+    }
+    const staleEntry = document.getElementById('map-key-stale');
+    if (staleEntry) {
+        staleEntry.hidden = ![...colorByPinId.values()].includes(MARKER_COLOR_STALE);
+    }
+}
+
 // getFuelPriceForType returns the station's price for fuelType and whether
 // it may be out of date, or null if the station has no price for it.
 function getFuelPriceForType(pin, fuelType) {
@@ -1831,6 +1854,7 @@ function renderPins(pins) {
     const selectedFuelType = getSelectedFuelSortValue();
     const isDistanceSelected = selectedFuelType == null;
     const markerColorByPinId = buildMarkerColorByPinId(pinList, selectedFuelType);
+    updateMapKey(selectedFuelType, markerColorByPinId);
 
     const nextIds = new Set(pinList.map(pin => String(pin.id)));
 

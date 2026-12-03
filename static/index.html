@@ -86,6 +86,17 @@
 
     <main id="map" aria-label="Map of fuel stations"></main>
 
+    <!-- Shown while the pins are coloured by the price of the selected fuel. -->
+    <section id="map-key" class="map-key" aria-labelledby="map-key-title" hidden>
+        <h2 id="map-key-title" class="map-key-title">Prices in view</h2>
+        <ul>
+            <li><span class="map-key-swatch map-key-cheapest" aria-hidden="true"></span>Cheapest third</li>
+            <li><span class="map-key-swatch map-key-medium" aria-hidden="true"></span>Middle third</li>
+            <li><span class="map-key-swatch map-key-expensive" aria-hidden="true"></span>Dearest third or no price</li>
+            <li id="map-key-stale"><span class="map-key-swatch map-key-stale" aria-hidden="true"></span>Price over 30 days old</li>
+        </ul>
+    </section>
+
     <script src="main.js?v=__ASSET_VERSION__"></script>
     <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyBZBhqOIrxogvyAYko5uFbl7kH9nR28HS0&callback=initMap&libraries=places,marker,routes&loading=async" async></script>
 </body>

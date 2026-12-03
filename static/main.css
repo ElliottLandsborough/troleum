@@ -531,3 +531,60 @@ body.info-closed #info {
     font-size: 12px;
     color: var(--muted-text);
 }
+
+/* Colour key for the pins, bottom left of the map above Google's logo. */
+.map-key {
+    position: fixed;
+    left: 10px;
+    bottom: 32px;
+    z-index: 1;
+    padding: 8px 10px;
+    font-size: 12px;
+    color: var(--text);
+    background: var(--panel-bg);
+    border: 1px solid var(--panel-border);
+    border-radius: 8px;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+}
+
+.map-key[hidden],
+.map-key li[hidden] {
+    display: none;
+}
+
+.map-key-title {
+    margin: 0 0 4px;
+    font-size: 12px;
+}
+
+.map-key ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.map-key li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    line-height: 1.6;
+}
+
+/* Same colours as the MARKER_COLOR_* constants in main.js. */
+.map-key-swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    border: 1px solid #ffffff;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25);
+}
+
+.map-key-cheapest { background: #34A853; }
+.map-key-medium { background: #FBBC05; }
+.map-key-expensive { background: #EA4335; }
+.map-key-stale { background: #9AA0A6; }
+
+/* On phones the key hides while the station list covers the map. */
+body.mobile-layout.info-open .map-key {
+    display: none;
+}
