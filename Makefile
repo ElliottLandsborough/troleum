@@ -166,12 +166,20 @@ send-prod-env:
 	scp $(REMOTE_ENV_FILE_LOCAL) $(REMOTE_CONN):$(REMOTE_BASE_DIR)/$(REMOTE_ENV_FILE_REMOTE)
 	ssh $(REMOTE_CONN) "chmod 600 $(REMOTE_BASE_DIR)/$(REMOTE_ENV_FILE_REMOTE)"
 
+# The container runs as a systemd user service that restarts it when it
+# stops. Stop the service before removing the container: otherwise systemd
+# can recreate it in the moment before podman run, which then fails with
+# "the container name is already in use".
+REMOTE_SYSTEMD_ENV = uid=$$(id -u); export XDG_RUNTIME_DIR="/run/user/$$uid"; export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$$uid/bus"
+REMOTE_SERVICE = container-$(REMOTE_CONTAINER_NAME).service
+
 run-remote:
 	ssh $(REMOTE_CONN) "$(REMOTE_ENGINE) load -i $(REMOTE_BASE_DIR)/$(REMOTE_IMAGE_TAR)"
+	ssh $(REMOTE_CONN) '$(REMOTE_SYSTEMD_ENV); systemctl --user stop $(REMOTE_SERVICE) 2>/dev/null || true'
 	ssh $(REMOTE_CONN) "$(REMOTE_ENGINE) rm -f $(REMOTE_CONTAINER_NAME) >/dev/null 2>&1 || true"
 	$(REMOTE_JSON_PREPARE)
-	ssh $(REMOTE_CONN) "$(REMOTE_ENGINE) run -d --restart unless-stopped --read-only --tmpfs $(REMOTE_TMPFS) --platform $(REMOTE_PLATFORM) -p $(REMOTE_HOST_PORT):$(REMOTE_CONTAINER_PORT) $(REMOTE_JSON_VOLUME) --env-file $(REMOTE_BASE_DIR)/$(REMOTE_ENV_FILE_REMOTE) $(MEMORY_RUN_ARGS) -e PAGE_FILES_ENABLED=$(REMOTE_PAGE_FILES_ENABLED) $(REMOTE_EXTRA_RUN_ARGS) --name $(REMOTE_CONTAINER_NAME) $(REMOTE_IMAGE_NAME)"
-	ssh $(REMOTE_CONN) 'set -euo pipefail; uid=$$(id -u); export XDG_RUNTIME_DIR="/run/user/$$uid"; export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$$uid/bus"; mkdir -p ~/.config/systemd/user; $(REMOTE_ENGINE) generate systemd --name $(REMOTE_CONTAINER_NAME) --files --new; mv -f container-$(REMOTE_CONTAINER_NAME).service ~/.config/systemd/user/; systemctl --user daemon-reload; systemctl --user enable --now container-$(REMOTE_CONTAINER_NAME).service'
+	ssh $(REMOTE_CONN) "$(REMOTE_ENGINE) run -d --restart unless-stopped --read-only --tmpfs $(REMOTE_TMPFS) --platform $(REMOTE_PLATFORM) -p $(REMOTE_HOST_PORT):$(REMOTE_CONTAINER_PORT) $(REMOTE_JSON_VOLUME) --env-file $(REMOTE_BASE_DIR)/$(REMOTE_ENV_FILE_REMOTE) $(MEMORY_RUN_ARGS) -e PAGE_FILES_ENABLED=$(REMOTE_PAGE_FILES_ENABLED) $(REMOTE_EXTRA_RUN_ARGS) --replace --name $(REMOTE_CONTAINER_NAME) $(REMOTE_IMAGE_NAME)"
+	ssh $(REMOTE_CONN) 'set -euo pipefail; $(REMOTE_SYSTEMD_ENV); mkdir -p ~/.config/systemd/user; $(REMOTE_ENGINE) generate systemd --name $(REMOTE_CONTAINER_NAME) --files --new; mv -f $(REMOTE_SERVICE) ~/.config/systemd/user/; systemctl --user daemon-reload; systemctl --user enable --now $(REMOTE_SERVICE)'
 	ssh $(REMOTE_CONN) "rm -f $(REMOTE_BASE_DIR)/$(REMOTE_IMAGE_TAR)"
 
 deploy-to-production: test save-image send-image send-prod-env run-remote delete-local-image-tar
