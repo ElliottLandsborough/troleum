@@ -22,6 +22,10 @@ func rootHandler(w http.ResponseWriter, r *http.Request) {
 		serveNotFoundPage(w, r)
 		return
 	}
+	// The page names the current main.css/main.js versions, so browsers and
+	// the CDN must check it on every load (a cheap 304 when unchanged) rather
+	// than keep a copy that points at old assets.
+	w.Header().Set("Cache-Control", cacheControlRevalidate)
 	http.ServeFile(w, r, "static/index.html")
 }
 
@@ -45,17 +49,30 @@ func noStore(next http.Handler) http.Handler {
 	})
 }
 
+// Cache-Control values for the pages and files the site serves.
+const (
+	// A versioned asset (main.js?v=<build>) never changes at that URL: a new
+	// build links a new ?v=, so it can be kept for a year without checking.
+	cacheControlVersioned = "public, max-age=31536000, immutable"
+	// Files whose URL stays the same across builds (favicons, preview image,
+	// sitemap): kept for a day, so a changed file reaches everyone by then.
+	cacheControlUnversioned = "public, max-age=86400"
+	// The HTML page: may be stored, but must be checked on every use.
+	cacheControlRevalidate = "no-cache"
+)
+
+// cacheAssets sets the caching headers for a static file: a year for a
+// versioned URL (?v=, stamped into index.html at build time), a day
+// otherwise.
 func cacheAssets(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-
-		// Extra safety: only cache specific extensions
-		ext := strings.ToLower(path.Ext(r.URL.Path))
-		switch ext {
-		case ".js", ".css", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico":
-			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		default:
-			w.Header().Set("Cache-Control", "public, max-age=86400")
+		if r.URL.Query().Get("v") != "" {
+			w.Header().Set("Cache-Control", cacheControlVersioned)
+		} else {
+			w.Header().Set("Cache-Control", cacheControlUnversioned)
 		}
+
+		ext := strings.ToLower(path.Ext(r.URL.Path))
 
 		// Explicit MIME types avoid platform-dependent fallbacks like text/plain.
 		switch ext {

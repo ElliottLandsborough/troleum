@@ -35,10 +35,15 @@ func TestCacheAssetsMiddleware(t *testing.T) {
 		wantCacheControl string
 		wantContentType  string
 	}{
-		{path: "/main.css", wantCacheControl: "public, max-age=31536000, immutable", wantContentType: "text/css; charset=utf-8"},
-		{path: "/main.js", wantCacheControl: "public, max-age=31536000, immutable", wantContentType: "application/javascript; charset=utf-8"},
-		{path: "/preview.png", wantCacheControl: "public, max-age=31536000, immutable", wantContentType: "image/png"},
-		{path: "/other.txt", wantCacheControl: "public, max-age=86400", wantContentType: ""},
+		{path: "/main.css?v=abc123-20261203", wantCacheControl: cacheControlVersioned, wantContentType: "text/css; charset=utf-8"},
+		{path: "/main.js?v=abc123-20261203", wantCacheControl: cacheControlVersioned, wantContentType: "application/javascript; charset=utf-8"},
+		// Without a version the URL can serve different content after a
+		// deploy, so it is only kept for a day.
+		{path: "/main.js", wantCacheControl: cacheControlUnversioned, wantContentType: "application/javascript; charset=utf-8"},
+		{path: "/main.css?v=", wantCacheControl: cacheControlUnversioned, wantContentType: "text/css; charset=utf-8"},
+		{path: "/preview.png", wantCacheControl: cacheControlUnversioned, wantContentType: "image/png"},
+		{path: "/favicon.ico", wantCacheControl: cacheControlUnversioned},
+		{path: "/other.txt", wantCacheControl: cacheControlUnversioned},
 	}
 
 	for _, tt := range tests {
@@ -174,6 +179,9 @@ func TestRootHandlerAndServeNotFoundPage(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), "index") {
 		t.Fatalf("expected index body, got %q", w.Body.String())
+	}
+	if got := w.Header().Get("Cache-Control"); got != cacheControlRevalidate {
+		t.Fatalf("expected index.html to be revalidated on every load (%q), got %q", cacheControlRevalidate, got)
 	}
 
 	w = httptest.NewRecorder()
@@ -311,12 +319,12 @@ func TestSetupWebServer(t *testing.T) {
 	}
 
 	w = httptest.NewRecorder()
-	srv.Handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/main.css", nil))
+	srv.Handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/main.css?v=build-1", nil))
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 from asset route, got %d", w.Code)
 	}
-	if !strings.Contains(w.Header().Get("Cache-Control"), "immutable") {
-		t.Fatalf("expected immutable cache headers on asset route, got %q", w.Header().Get("Cache-Control"))
+	if got := w.Header().Get("Cache-Control"); got != cacheControlVersioned {
+		t.Fatalf("expected versioned cache headers on versioned asset route, got %q", got)
 	}
 	if got := w.Header().Get("Referrer-Policy"); got != "strict-origin-when-cross-origin" {
 		t.Fatalf("expected Referrer-Policy on asset route, got %q", got)
@@ -348,8 +356,8 @@ func TestSetupWebServer(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 from root favicon route, got %d", w.Code)
 	}
-	if !strings.Contains(w.Header().Get("Cache-Control"), "immutable") {
-		t.Fatalf("expected immutable cache headers on root favicon route, got %q", w.Header().Get("Cache-Control"))
+	if got := w.Header().Get("Cache-Control"); got != cacheControlUnversioned {
+		t.Fatalf("expected unversioned cache headers on root favicon route, got %q", got)
 	}
 
 	w = httptest.NewRecorder()
@@ -357,8 +365,8 @@ func TestSetupWebServer(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 from assets asset route, got %d", w.Code)
 	}
-	if !strings.Contains(w.Header().Get("Cache-Control"), "immutable") {
-		t.Fatalf("expected immutable cache headers on assets asset route, got %q", w.Header().Get("Cache-Control"))
+	if got := w.Header().Get("Cache-Control"); got != cacheControlUnversioned {
+		t.Fatalf("expected unversioned cache headers on assets asset route, got %q", got)
 	}
 
 	w = httptest.NewRecorder()
