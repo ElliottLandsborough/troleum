@@ -120,7 +120,7 @@ run: stop
 # called and nothing overwrites the pages.
 run-local-data:
 	python3 scripts/freshen_page_files.py $(LOCAL_JSON_DIR)
-	$(MAKE) run LOCAL_EXTRA_RUN_ARGS="-e GOVAPI_ENABLED=0 -e PAGE_FILES_ENABLED=1"
+	$(MAKE) run LOCAL_EXTRA_RUN_ARGS="-e GOVAPI_ENABLED=0 -e PAGE_FILES_ENABLED=1" HOST_PORT=8688
 
 stop:
 	docker rm -f $(CONTAINER_NAME) >/dev/null 2>&1 || true
