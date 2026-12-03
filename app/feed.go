@@ -251,8 +251,10 @@ func (f *feed) backoffDelay(consecutiveFailures int, retryAfter time.Duration) t
 // Worker loop
 // ---------------------------------------------------------------------------
 
-// run fetches pages until ctx is canceled.
+// run fetches pages until ctx is canceled. It only returns on shutdown.
 func (f *feed) run(ctx context.Context, client *OAuthClient, rateLimiter *time.Ticker) {
+	defer f.logf("Shutdown requested, stopping fetch worker")
+
 	currentPage := 1
 	var cycleStartTime time.Time
 	consecutiveSkippedPages := 0
@@ -276,7 +278,6 @@ func (f *feed) run(ctx context.Context, client *OAuthClient, rateLimiter *time.T
 	for {
 		select {
 		case <-ctx.Done():
-			f.logf("Shutdown requested, stopping fetch worker")
 			return
 		default:
 		}
@@ -284,7 +285,6 @@ func (f *feed) run(ctx context.Context, client *OAuthClient, rateLimiter *time.T
 		if currentPage == 1 {
 			startCycle, canceled := f.waitForCycleWindow(ctx)
 			if canceled {
-				f.logf("Shutdown requested, stopping fetch worker")
 				return
 			}
 			if !startCycle {
@@ -304,7 +304,6 @@ func (f *feed) run(ctx context.Context, client *OAuthClient, rateLimiter *time.T
 
 		switch result {
 		case pageFetchCanceled:
-			f.logf("Shutdown requested, stopping fetch worker")
 			return
 
 		case pageFetchFinalPage:
@@ -347,7 +346,6 @@ func (f *feed) run(ctx context.Context, client *OAuthClient, rateLimiter *time.T
 				f.mu.Unlock()
 				select {
 				case <-ctx.Done():
-					f.logf("Shutdown requested, stopping fetch worker")
 					return
 				case <-f.backoffWait(delay):
 				}
