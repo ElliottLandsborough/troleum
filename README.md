@@ -80,7 +80,7 @@ make test
 This currently runs:
 
 ```bash
-go test ./app -count=1
+go test ./app -count=1 -race
 ```
 
 ## Production Deploy

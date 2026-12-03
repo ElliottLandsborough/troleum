@@ -28,7 +28,7 @@ jobs:
         run: go mod download
 
       - name: Run tests with coverage
-        run: go test ./app -count=1 -covermode=atomic -coverprofile=coverage.out
+        run: go test ./app -count=1 -race -covermode=atomic -coverprofile=coverage.out
 
       - name: Upload coverage reports to Codecov
         # git ls-remote https://github.com/codecov/codecov-action refs/tags/v7.1.1

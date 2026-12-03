@@ -216,8 +216,27 @@ func TestStartGovAPIStatsLoggerGuardClauses(t *testing.T) {
 	startGovAPIStatsLogger(ctx, newOAuthClient("https://example.test/token", "id", "secret", "scope", true), 0)
 }
 
+// syncBuffer is a bytes.Buffer that is safe to write from a background
+// goroutine (such as a logger) while the test reads it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 func TestStartGovAPIStatsLoggerEmitsRateLog(t *testing.T) {
-	var buf bytes.Buffer
+	var buf syncBuffer
 	originalOut := log.Writer()
 	log.SetOutput(&buf)
 	t.Cleanup(func() {

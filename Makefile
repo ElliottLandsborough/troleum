@@ -93,7 +93,7 @@ open:
 	open http://localhost:$(HOST_PORT)
 
 test:
-	go test ./app -count=1
+	go test ./app -count=1 -race
 
 clean: stop
 	docker rmi -f $(IMAGE_NAME) >/dev/null 2>&1 || true
