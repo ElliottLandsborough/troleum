@@ -75,6 +75,10 @@ const defaultTokenLifetime = time.Hour
 // API also allows only one concurrent request per client (see send).
 const govAPIRateLimitPerMinute = 100.0
 
+// maxGovAPIResponseBytes caps how much of a gov API response is read into
+// memory. A full page is about 45 KB today.
+const maxGovAPIResponseBytes = 10 << 20 // 10 MiB
+
 type govAPIStatsSnapshot struct {
 	StartedAt     time.Time
 	TotalRequests int
@@ -304,7 +308,8 @@ func (c *OAuthClient) Do(req *http.Request) (*http.Response, error) {
 // send makes one HTTP request to the gov API, holding the client's single
 // request slot until the response body has been fully read, so that page
 // fetches, token requests and 401 retries never overlap. The returned
-// response's body is an in-memory copy.
+// response's body is an in-memory copy. A body over maxGovAPIResponseBytes is
+// an error.
 func (c *OAuthClient) send(req *http.Request) (*http.Response, error) {
 	c.requestSlotOnce.Do(func() { c.requestSlot = make(chan struct{}, 1) })
 	select {
@@ -320,8 +325,11 @@ func (c *OAuthClient) send(req *http.Request) (*http.Response, error) {
 		c.recordGovAPIRequestResult(0, err)
 		return nil, err
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxGovAPIResponseBytes+1))
 	resp.Body.Close()
+	if err == nil && len(body) > maxGovAPIResponseBytes {
+		err = fmt.Errorf("response body is over %d bytes (status %d)", maxGovAPIResponseBytes, resp.StatusCode)
+	}
 	if err != nil {
 		c.recordGovAPIRequestResult(0, err)
 		return nil, fmt.Errorf("reading response body: %w", err)
@@ -430,7 +438,7 @@ func (c *OAuthClient) requestToken(form url.Values) error {
 			log.Printf("[AUTH] Token endpoint appears to be under maintenance (status %d)", resp.StatusCode)
 			return fmt.Errorf("token endpoint under maintenance")
 		}
-		return fmt.Errorf("token request failed: %s", body)
+		return fmt.Errorf("token request failed: %s", bodyPreview(body))
 	}
 
 	var envelope TokenEnvelope

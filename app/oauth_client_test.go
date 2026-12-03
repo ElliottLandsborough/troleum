@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 type failingReadCloser struct{}
@@ -669,5 +670,59 @@ func TestOAuthClientDoDoesNotRefreshTokenOn403(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden || resourceHits != 1 || tokenRequests != 0 {
 		t.Fatalf("expected a single 403 with no token refresh, got status %d, %d resource hit(s), %d token request(s)", resp.StatusCode, resourceHits, tokenRequests)
+	}
+}
+
+// A response bigger than maxGovAPIResponseBytes is refused rather than read
+// into memory; one at the limit is fine.
+func TestOAuthClientSendCapsResponseSize(t *testing.T) {
+	for _, tt := range []struct {
+		size    int
+		wantErr bool
+	}{
+		{maxGovAPIResponseBytes, false},
+		{maxGovAPIResponseBytes + 1, true},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write(bytes.Repeat([]byte("x"), tt.size))
+		}))
+		client := newOAuthClient(srv.URL, "id", "secret", "scope", true)
+		req, _ := http.NewRequest(http.MethodGet, srv.URL, nil)
+		resp, err := client.send(req)
+		srv.Close()
+
+		if tt.wantErr {
+			if err == nil || !strings.Contains(err.Error(), "over") {
+				t.Fatalf("size %d: expected an over-size error, got %v", tt.size, err)
+			}
+			if stats := client.snapshotGovAPIStats(); stats.NetworkErrors != 1 || stats.InFlight != 0 {
+				t.Fatalf("size %d: expected 1 failed request and none in flight, got %+v", tt.size, stats)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("size %d: unexpected error %v", tt.size, err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		if len(body) != tt.size {
+			t.Fatalf("size %d: got %d bytes", tt.size, len(body))
+		}
+	}
+}
+
+func TestBodyPreview(t *testing.T) {
+	if got := bodyPreview([]byte("  short error \n")); got != "short error" {
+		t.Fatalf("expected trimmed short body, got %q", got)
+	}
+	long := strings.Repeat("a", maxLoggedBodyBytes-1) + "é" + strings.Repeat("b", 100)
+	got := bodyPreview([]byte(long))
+	if !strings.HasSuffix(got, fmt.Sprintf("... (%d bytes)", len(long))) {
+		t.Fatalf("expected a size suffix, got %q", got[len(got)-30:])
+	}
+	if !utf8.ValidString(got) {
+		t.Fatal("expected the cut not to split a UTF-8 character")
+	}
+	if len(got) > maxLoggedBodyBytes+30 {
+		t.Fatalf("expected the preview to be cut to about %d bytes, got %d", maxLoggedBodyBytes, len(got))
 	}
 }

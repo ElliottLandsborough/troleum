@@ -431,7 +431,7 @@ func (f *feed) handleErrorStatus(resp *http.Response, pageNum int) pageFetchResu
 		return pageFetchSkipPage
 	}
 
-	f.logf("API returned status %d for page %d: %s", resp.StatusCode, pageNum, strings.TrimSpace(string(body)))
+	f.logf("API returned status %d for page %d: %s", resp.StatusCode, pageNum, bodyPreview(body))
 
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
@@ -550,6 +550,20 @@ func parseRetryAfter(header string, now time.Time) time.Duration {
 
 // isMaintenancePage reports whether body looks like the GOV.UK HTML
 // maintenance page rather than a JSON API response.
+// maxLoggedBodyBytes is how much of an unexpected response body goes into a
+// log line or error message.
+const maxLoggedBodyBytes = 500
+
+// bodyPreview returns a response body trimmed for logging, cut to
+// maxLoggedBodyBytes.
+func bodyPreview(body []byte) string {
+	s := strings.TrimSpace(string(body))
+	if len(s) <= maxLoggedBodyBytes {
+		return s
+	}
+	return strings.ToValidUTF8(s[:maxLoggedBodyBytes], "") + fmt.Sprintf("... (%d bytes)", len(s))
+}
+
 func isMaintenancePage(body []byte) bool {
 	bodyString := strings.TrimSpace(string(body))
 	if bodyString == "" {

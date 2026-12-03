@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -769,5 +770,33 @@ func TestHandleErrorStatusRejectedCredentials(t *testing.T) {
 	}
 	if retryQueue.size() != 0 {
 		t.Fatalf("expected no retries queued for rejected credentials, got %d", retryQueue.size())
+	}
+}
+
+// A large 500 body is still checked in full for a maintenance page, but only
+// a short preview is logged.
+func TestHandleErrorStatusLogsShortPreviewOfLargeBody(t *testing.T) {
+	originalQueue := retryQueue
+	t.Cleanup(func() { retryQueue = originalQueue })
+	retryQueue = &RetryQueue{}
+
+	var logs syncBuffer
+	originalOut := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(originalOut) })
+
+	body := `{"error":"` + strings.Repeat("x", 100000) + `"}`
+	resp := &http.Response{StatusCode: http.StatusInternalServerError, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}
+	if got := pricesFeed.handleErrorStatus(resp, 3); got != pageFetchRetryLater {
+		t.Fatalf("expected pageFetchRetryLater, got %v", got)
+	}
+	if n := len(logs.String()); n > 2000 {
+		t.Fatalf("expected a short log line, got %d bytes of logs", n)
+	}
+
+	maintenance := "<!doctype html><html><head>" + strings.Repeat(" ", 5000) + "</head><body>GOV.UK service under maintenance</body></html>"
+	resp = &http.Response{StatusCode: http.StatusInternalServerError, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(maintenance))}
+	if got := pricesFeed.handleErrorStatus(resp, 3); got != pageFetchSkipPage {
+		t.Fatalf("expected a maintenance page past the first 2 KB to be detected, got %v", got)
 	}
 }
