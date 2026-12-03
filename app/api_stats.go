@@ -14,12 +14,9 @@ const (
 	// Two missed stations cycles (stationsCycleCooldown).
 	statsWarnOldestStationsMemoryCacheAge = 6 * time.Hour
 	statsWarnOldestPricesMemoryCacheAge   = 15 * time.Minute
-	// A price the station has not updated for this long may be out of date
-	// (the frontend flags it too).
-	stalePriceAge                     = 30 * 24 * time.Hour
-	statsWarn403RatioPercent          = 20.0
-	statsWarn4xxRatioPercent          = 40.0
-	statsWarnNetworkErrorRatioPercent = 10.0
+	statsWarn403RatioPercent              = 20.0
+	statsWarn4xxRatioPercent              = 40.0
+	statsWarnNetworkErrorRatioPercent     = 10.0
 )
 
 type statsResponse struct {
@@ -161,11 +158,11 @@ func collectMemoryStats(now time.Time) memoryInfo {
 	priceStationsCount := len(priceStations)
 	priceEntryCount := 0
 	stalePriceCount := 0
-	staleBefore := FeedTime(now.Add(-stalePriceAge).Unix())
+	cutoff := staleCutoff(now)
 	for _, station := range priceStations {
 		priceEntryCount += len(station.FuelPrices)
 		for _, price := range station.FuelPrices {
-			if price.PriceLastUpdated != 0 && price.PriceLastUpdated < staleBefore {
+			if price.isStale(cutoff) {
 				stalePriceCount++
 			}
 		}

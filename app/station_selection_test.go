@@ -4,6 +4,7 @@ import (
 	"math"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestStationsQueryMatchesBoundingBox(t *testing.T) {
@@ -74,18 +75,82 @@ func TestStationsQueryMatchesFuelType(t *testing.T) {
 	}
 }
 
-func TestLowestPrices(t *testing.T) {
+func TestPriceRanks(t *testing.T) {
 	resetGlobalMemoryStateForTest()
 	t.Cleanup(resetGlobalMemoryStateForTest)
-	priceStationsMutex.Lock()
-	priceStations = []PriceStation{{NodeID: "station-1", FuelPrices: []FuelPrice{{FuelType: "E10", Price: 155.0}, {FuelType: "DIESEL", Price: 149.9}}}, {NodeID: "station-2", FuelPrices: []FuelPrice{{FuelType: "E10", Price: 0}, {FuelType: "DIESEL", Price: 160.0}}}, {NodeID: "station-3", FuelPrices: []FuelPrice{{FuelType: "E10", Price: 0}}}}
-	priceStationsIndex = map[string]int{"station-1": 0, "station-2": 1, "station-3": 2}
-	priceStationsMutex.Unlock()
 
-	got := lowestPrices([]Station{{NodeID: "station-2"}, {NodeID: "station-1"}, {NodeID: "station-3"}, {NodeID: "no-prices"}})
-	want := []float64{160.0, 149.9, math.MaxFloat64, math.MaxFloat64}
-	if !slices.Equal(got, want) {
-		t.Fatalf("expected %v (zero prices ignored, MaxFloat64 when none), got %v", want, got)
+	now := time.Now()
+	recent := FeedTime(now.Add(-24 * time.Hour).Unix())
+	old := FeedTime(now.Add(-40 * 24 * time.Hour).Unix())
+	mergePriceStations([]PriceStation{
+		{NodeID: "mixed", FuelPrices: []FuelPrice{
+			{FuelType: "E10", Price: 130.0, PriceLastUpdated: old},
+			{FuelType: "E10_2", Price: 155.0, PriceLastUpdated: recent},
+			{FuelType: "DIESEL", Price: 149.9, PriceLastUpdated: recent},
+		}},
+		{NodeID: "zero", FuelPrices: []FuelPrice{{FuelType: "E10", Price: 0}, {FuelType: "DIESEL", Price: 160.0}}},
+		{NodeID: "only-zero", FuelPrices: []FuelPrice{{FuelType: "E10", Price: 0}}},
+		{NodeID: "all-stale", FuelPrices: []FuelPrice{{FuelType: "E10", Price: 120.0, PriceLastUpdated: old}}},
+		{NodeID: "no-date", FuelPrices: []FuelPrice{{FuelType: "E10", Price: 140.0}}},
+	})
+	stationsInput := []Station{{NodeID: "mixed"}, {NodeID: "zero"}, {NodeID: "only-zero"}, {NodeID: "all-stale"}, {NodeID: "no-date"}, {NodeID: "no-prices"}}
+
+	for _, tt := range []struct {
+		fuelType string
+		want     []priceRank
+	}{
+		// Any fuel: the stale 130.0 loses to the up-to-date 149.9.
+		{"", []priceRank{{0, 149.9}, {0, 160.0}, {2, 0}, {1, 120.0}, {0, 140.0}, {2, 0}}},
+		{"E10", []priceRank{{1, 130.0}, {2, 0}, {2, 0}, {1, 120.0}, {0, 140.0}, {2, 0}}},
+		{"DIESEL", []priceRank{{0, 149.9}, {0, 160.0}, {2, 0}, {2, 0}, {2, 0}, {2, 0}}},
+	} {
+		if got := priceRanks(stationsInput, tt.fuelType, now); !slices.Equal(got, tt.want) {
+			t.Errorf("fuel %q: expected %v, got %v", tt.fuelType, tt.want, got)
+		}
+	}
+}
+
+func TestFuelPriceIsStale(t *testing.T) {
+	now := time.Now()
+	cutoff := staleCutoff(now)
+	for _, tt := range []struct {
+		updated FeedTime
+		want    bool
+	}{
+		{0, false},
+		{FeedTime(now.Unix()), false},
+		{cutoff + 1, false},
+		{cutoff, true},
+		{cutoff - 1, true},
+	} {
+		if got := (FuelPrice{PriceLastUpdated: tt.updated}).isStale(cutoff); got != tt.want {
+			t.Errorf("updated %d (cutoff %d): isStale = %v, want %v", tt.updated, cutoff, got, tt.want)
+		}
+	}
+}
+
+// In a crowded cell, the station with the cheapest price for the selected
+// fuel is picked, and an old low price does not beat an up-to-date one.
+func TestSelectStationsForBoundingBoxRanksBySelectedFuelAndFreshness(t *testing.T) {
+	resetGlobalMemoryStateForTest()
+	t.Cleanup(resetGlobalMemoryStateForTest)
+
+	now := time.Now()
+	recent := FeedTime(now.Add(-time.Hour).Unix())
+	old := FeedTime(now.Add(-40 * 24 * time.Hour).Unix())
+	here := Location{Latitude: 1.0, Longitude: 1.0}
+	stationsInput := []Station{{NodeID: "cheap-petrol", Location: here}, {NodeID: "cheap-diesel", Location: here}, {NodeID: "stale-diesel", Location: here}}
+	mergePriceStations([]PriceStation{
+		{NodeID: "cheap-petrol", FuelPrices: []FuelPrice{{FuelType: "E10", Price: 130.0, PriceLastUpdated: recent}, {FuelType: "DIESEL", Price: 160.0, PriceLastUpdated: recent}}},
+		{NodeID: "cheap-diesel", FuelPrices: []FuelPrice{{FuelType: "E10", Price: 140.0, PriceLastUpdated: recent}, {FuelType: "DIESEL", Price: 145.0, PriceLastUpdated: recent}}},
+		{NodeID: "stale-diesel", FuelPrices: []FuelPrice{{FuelType: "DIESEL", Price: 120.0, PriceLastUpdated: old}}},
+	})
+
+	for fuelType, want := range map[string]string{"": "cheap-petrol", "E10": "cheap-petrol", "DIESEL": "cheap-diesel"} {
+		q := stationsQuery{fuelType: fuelType, hasBBox: true, maxLat: 10, maxLng: 10}
+		if got := selectStationsForBoundingBox(stationsInput, 1, q); got[0].NodeID != want {
+			t.Errorf("fuel %q: expected %s, got %s", fuelType, want, got[0].NodeID)
+		}
 	}
 }
 
@@ -97,7 +162,7 @@ func TestSelectStationsForBoundingBoxPrefersCheaperSameBucket(t *testing.T) {
 	priceStations = []PriceStation{{NodeID: "a", FuelPrices: []FuelPrice{{FuelType: "E10", Price: 155.0}}}, {NodeID: "b", FuelPrices: []FuelPrice{{FuelType: "E10", Price: 145.0}}}, {NodeID: "c", FuelPrices: []FuelPrice{{FuelType: "E10", Price: 135.0}}}}
 	priceStationsIndex = map[string]int{"a": 0, "b": 1, "c": 2}
 	priceStationsMutex.Unlock()
-	selected := selectStationsForBoundingBox(stationsInput, 2, 0, 0, 10, 10)
+	selected := selectStationsForBoundingBox(stationsInput, 2, stationsQuery{hasBBox: true, maxLat: 10, maxLng: 10})
 	if len(selected) != 2 {
 		t.Fatalf("expected 2 selected stations, got %d", len(selected))
 	}
@@ -125,7 +190,7 @@ func TestSelectStationsForBoundingBoxDegenerateBbox(t *testing.T) {
 	priceStationsIndex = map[string]int{"low": 0, "mid": 1, "high": 2}
 	priceStationsMutex.Unlock()
 
-	selected := selectStationsForBoundingBox(stationsInput, 2, 1.0, 1.0, 1.0, 1.0)
+	selected := selectStationsForBoundingBox(stationsInput, 2, stationsQuery{hasBBox: true, minLat: 1, minLng: 1, maxLat: 1, maxLng: 1})
 	if len(selected) != 2 {
 		t.Fatalf("expected 2 selected stations, got %d", len(selected))
 	}

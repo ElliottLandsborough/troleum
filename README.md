@@ -17,7 +17,10 @@ The application pulls station and price data from the UK government Fuel Finder 
 - Fetches station and fuel price data from the UK Fuel Finder API
 - Caches API responses locally so startup is faster and external API usage stays lower
 - Shows nearby stations on a map with station details and fuel prices
-- Supports filtering by fuel type and sorting by distance or selected fuel price
+- Shows whether each station is open now, its weekly opening hours and facilities, and whether it is motorway services or a supermarket
+- Shows how long ago each price was updated, and leaves prices over 30 days old out of the cheapest-to-dearest colouring
+- Hides stations the data marks as closed
+- Supports filtering by fuel type, hiding motorway services, and sorting by distance or selected fuel price
 - Calculates route-aware distance in the frontend when a station is selected
 
 ## Stack
@@ -69,6 +72,7 @@ go run ./app
 Useful commands:
 
 - `make test` runs the app test suite
+- `make test-js` runs the frontend tests
 - `make logs-app` tails the app container logs
 - `make stop` stops local services
 - `make clean` removes local containers and build artifacts
@@ -85,6 +89,12 @@ This currently runs:
 
 ```bash
 go test ./app -count=1 -race
+```
+
+The frontend logic (opening hours, price age, price ranking, HTML escaping) has its own tests, which need Node 22 or later and no packages:
+
+```bash
+make test-js
 ```
 
 ## Production Deploy
@@ -107,8 +117,10 @@ The production image build also stamps a fresh static asset version into the HTM
   - `feed.go`, `retry_queue.go`: background workers that page through the stations and prices feeds, and retry failed pages
   - `page_cache.go`, `store.go`, `enrichment.go`, `disk_cache.go`: in-memory page cache, station/price stores, hourly rebuild, and on-disk page files
   - `stations.go`, `prices.go`, `uk_geofence.go`: data types, price normalisation, and UK coordinate checks
+  - `station_details.go`: opening hours, amenities and price update times, decoded compactly
   - `web_server.go`, `api_*.go`, `station_selection.go`, `browser_format.go`: HTTP server, API endpoints, and shaping station data for the frontend
 - `static/` contains the frontend assets served by the app
+- `tests/frontend/` contains tests for the frontend logic (`make test-js`, Node 22 or later)
 - `json/` contains cached API response pages used for local persistence and startup reloads
 
 ## Notes

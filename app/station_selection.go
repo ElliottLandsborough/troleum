@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"math"
 	"slices"
+	"time"
 )
 
 // matches reports whether s is open and passes q's fuel type, motorway and
@@ -33,34 +34,61 @@ func isInBoundingBox(s *Station, minLat, minLng, maxLat, maxLng float64) bool {
 	return lat >= minLat && lat <= maxLat && lng >= minLng && lng <= maxLng
 }
 
-// lowestPrices returns the lowest positive price of each station, in the
-// same order (math.MaxFloat64 for a station with no price).
-func lowestPrices(stations []Station) []float64 {
-	lowest := make([]float64, len(stations))
+// priceRank orders stations by price for the spread selection: stations
+// with an up-to-date price first, then those whose prices are all stale (see
+// stalePriceAge), then those with no price; cheapest first within each.
+type priceRank struct {
+	tier  int // 0 up-to-date price, 1 only stale prices, 2 no price
+	price float64
+}
+
+func (r priceRank) compare(other priceRank) int {
+	if c := cmp.Compare(r.tier, other.tier); c != 0 {
+		return c
+	}
+	return cmp.Compare(r.price, other.price)
+}
+
+// priceRanks ranks each station, in the same order, by its lowest positive
+// price for fuelType, or of any fuel if fuelType is "".
+func priceRanks(stations []Station, fuelType string, now time.Time) []priceRank {
+	ranks := make([]priceRank, len(stations))
+	cutoff := staleCutoff(now)
 
 	priceStationsMutex.Lock()
 	defer priceStationsMutex.Unlock()
 
 	for i := range stations {
-		lowest[i] = math.MaxFloat64
-		priceIdx, ok := priceStationsIndex[stations[i].NodeID]
-		if !ok {
-			continue
-		}
-		for _, fuelPrice := range priceStations[priceIdx].FuelPrices {
-			if fuelPrice.Price > 0 && fuelPrice.Price < lowest[i] {
-				lowest[i] = fuelPrice.Price
+		upToDate, stale := math.MaxFloat64, math.MaxFloat64
+		if priceIdx, ok := priceStationsIndex[stations[i].NodeID]; ok {
+			for _, fuelPrice := range priceStations[priceIdx].FuelPrices {
+				if fuelPrice.Price <= 0 || (fuelType != "" && fuelPrice.FuelType != fuelType) {
+					continue
+				}
+				if fuelPrice.isStale(cutoff) {
+					stale = min(stale, fuelPrice.Price)
+				} else {
+					upToDate = min(upToDate, fuelPrice.Price)
+				}
 			}
 		}
+		switch {
+		case upToDate < math.MaxFloat64:
+			ranks[i] = priceRank{tier: 0, price: upToDate}
+		case stale < math.MaxFloat64:
+			ranks[i] = priceRank{tier: 1, price: stale}
+		default:
+			ranks[i] = priceRank{tier: 2}
+		}
 	}
-	return lowest
+	return ranks
 }
 
-// selectStationsForBoundingBox picks n of the stations spread across the
-// box: it splits the box into a 10x10 grid and takes one station from each
-// cell in turn, cheapest first (by the station's lowest price of any fuel,
+// selectStationsForBoundingBox picks n of the stations spread across q's
+// bounding box: it splits the box into a 10x10 grid and takes one station
+// from each cell in turn, cheapest first (by priceRanks for q's fuel type,
 // then node ID).
-func selectStationsForBoundingBox(stations []Station, n int, minLat, minLng, maxLat, maxLng float64) []Station {
+func selectStationsForBoundingBox(stations []Station, n int, q stationsQuery) []Station {
 	if len(stations) <= n {
 		return stations
 	}
@@ -68,17 +96,18 @@ func selectStationsForBoundingBox(stations []Station, n int, minLat, minLng, max
 	const gridRows = 10
 	const gridCols = 10
 
-	latRange := maxLat - minLat
+	minLat, minLng := q.minLat, q.minLng
+	latRange := q.maxLat - minLat
 	if latRange <= 0 {
 		latRange = 1
 	}
 
-	lngRange := maxLng - minLng
+	lngRange := q.maxLng - minLng
 	if lngRange <= 0 {
 		lngRange = 1
 	}
 
-	lowest := lowestPrices(stations)
+	ranks := priceRanks(stations, q.fuelType, time.Now())
 
 	// Each cell holds indexes into stations, so stations are not copied
 	// until they are picked.
@@ -96,7 +125,7 @@ func selectStationsForBoundingBox(stations []Station, n int, minLat, minLng, max
 
 	for _, cell := range cells {
 		slices.SortFunc(cell, func(a, b int) int {
-			if c := cmp.Compare(lowest[a], lowest[b]); c != 0 {
+			if c := ranks[a].compare(ranks[b]); c != 0 {
 				return c
 			}
 			return cmp.Compare(stations[a].NodeID, stations[b].NodeID)

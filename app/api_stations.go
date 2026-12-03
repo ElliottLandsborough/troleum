@@ -240,7 +240,7 @@ func selectStations(q stationsQuery) []Station {
 	// the stations picked get a Distance.
 	if q.hasBBox && len(matches) > maxStationsPerResponse {
 		log.Printf("[WEB] More than %d stations in bbox (%d), selecting with spatial spread and cheaper-price preference", maxStationsPerResponse, len(matches))
-		matches = selectStationsForBoundingBox(matches, maxStationsPerResponse, q.minLat, q.minLng, q.maxLat, q.maxLng)
+		matches = selectStationsForBoundingBox(matches, maxStationsPerResponse, q)
 		if q.hasLocation {
 			setDistancesFrom(matches, q.lat, q.lng)
 		}

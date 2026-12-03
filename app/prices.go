@@ -18,6 +18,22 @@ type FuelPrice struct {
 	PriceLastUpdated FeedTime `json:"price_last_updated"`
 }
 
+// stalePriceAge is how long a station can leave a price without updating it
+// before the price may be out of date: such prices rank after up-to-date
+// ones and are counted in /api/stats. main.js uses the same (STALE_PRICE_DAYS).
+const stalePriceAge = 30 * 24 * time.Hour
+
+// staleCutoff is the update time at or before which a price is stale at now.
+func staleCutoff(now time.Time) FeedTime {
+	return FeedTime(now.Add(-stalePriceAge).Unix())
+}
+
+// isStale reports whether the price was last updated at or before cutoff
+// (see staleCutoff). A price with no update time is not stale.
+func (p FuelPrice) isStale(cutoff FeedTime) bool {
+	return p.PriceLastUpdated != 0 && p.PriceLastUpdated <= cutoff
+}
+
 // PriceStation struct returned by the prices endpoint, containing station details and a list of fuel prices
 type PriceStation struct {
 	NodeID string `json:"node_id"`

@@ -52,7 +52,7 @@ endif
 GOAMD64 ?= v3
 ASSET_VERSION ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)-$(shell date +%Y%m%d%H%M%S)
 
-.PHONY: help build run stop restart logs logs-app open clean test rebuildrun \
+.PHONY: help build run stop restart logs logs-app open clean test test-js rebuildrun \
 	build-remote-image save-image send-image send-prod-env run-remote deploy-to-production deploy-testing-to-production delete-local-image-tar remote-logs
 
 help:
@@ -65,6 +65,7 @@ help:
 	@echo "  make open     - open the site in your browser"
 	@echo "  make clean    - stop the app and remove local images/tars"
 	@echo "  make test     - run Go tests"
+	@echo "  make test-js  - run frontend tests (needs Node 22+)"
 	@echo "  make build-remote-image   - build the production runtime image for $(REMOTE_PLATFORM)"
 	@echo "  make save-image           - save the production image to a tar file"
 	@echo "  make send-image           - upload the image tar to the remote host"
@@ -121,6 +122,9 @@ open:
 
 test:
 	go test ./app -count=1 -race
+
+test-js:
+	node --test tests/frontend/
 
 clean: stop
 	docker rmi -f $(IMAGE_NAME) >/dev/null 2>&1 || true

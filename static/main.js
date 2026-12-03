@@ -1273,6 +1273,22 @@ function formatHoursSpec(spec) {
     }
 }
 
+// getOpenUntilText says until when a station that is open today stays open.
+// Closing at midnight is not closing when tomorrow's hours start at
+// midnight: then it is open overnight, or until tomorrow's closing time.
+function getOpenUntilText(today, tomorrowSpec) {
+    if (today.close === 24 * 60) {
+        const tomorrow = parseHoursSpec(tomorrowSpec);
+        if (tomorrow?.kind === 'all-day') {
+            return 'Open overnight';
+        }
+        if (tomorrow?.kind === 'open' && tomorrow.open === 0) {
+            return `Open until ${formatClock(tomorrow.close)}`;
+        }
+    }
+    return `Open until ${formatClock(today.close)}`;
+}
+
 // getOpenStatus says whether the station is open now, from its usual hours,
 // or returns null if its hours for now are unknown. Bank holidays are not
 // taken into account.
@@ -1298,7 +1314,7 @@ function getOpenStatus(openingHours, now = getLondonNow()) {
             return { isOpen: false, text: `Closed, opens at ${formatClock(today.open)}` };
         }
         if (closesAfterMidnight(today) || now.minutes < today.close) {
-            return { isOpen: true, text: `Open until ${formatClock(today.close)}` };
+            return { isOpen: true, text: getOpenUntilText(today, days[(now.day + 1) % 7]) };
         }
         return { isOpen: false, text: 'Closed for the day' };
     default:
@@ -1306,11 +1322,36 @@ function getOpenStatus(openingHours, now = getLondonNow()) {
     }
 }
 
-// getStationTagsHtml shows whether the station is open now and what kind of
-// station it is.
-function getStationTagsHtml(pin) {
+// The open/closed tags are worked out when stations are drawn, and stations
+// are only fetched again when the map moves. refreshOpenStatuses redraws the
+// latest stations, without fetching, when a tag would now read differently,
+// so a page left open does not keep saying "Open" after closing time. It
+// redraws only then, so the list is not rebuilt (losing focus) needlessly.
+const OPEN_STATUS_REFRESH_MS = 60 * 1000;
+let lastOpenStatusSignature = '';
+
+function getOpenStatusSignature(pins, now = getLondonNow()) {
+    const pinList = Array.isArray(pins?.data) ? pins.data : [];
+    return pinList.map(pin => getOpenStatus(pin?.opening_hours, now)?.text || '').join('|');
+}
+
+function refreshOpenStatuses() {
+    if (!latestPins || document.hidden) {
+        return;
+    }
+    const signature = getOpenStatusSignature(latestPins);
+    if (signature === lastOpenStatusSignature) {
+        return;
+    }
+    renderPins(latestPins);
+    renderStationInfo(latestPins);
+}
+
+// getStationTagsHtml shows whether the station is open at now (see
+// getLondonNow) and what kind of station it is.
+function getStationTagsHtml(pin, now) {
     const tags = [];
-    const status = getOpenStatus(pin?.opening_hours);
+    const status = getOpenStatus(pin?.opening_hours, now);
     if (status) {
         tags.push(`<span class="tag ${status.isOpen ? 'tag-open' : 'tag-closed'}">${escapeHtml(status.text)}</span>`);
     }
@@ -1323,13 +1364,13 @@ function getStationTagsHtml(pin) {
     return tags.length > 0 ? `<p class="station-tags">${tags.join(' ')}</p>` : '';
 }
 
-function getOpeningHoursHtml(pin) {
+function getOpeningHoursHtml(pin, now) {
     const hours = pin?.opening_hours;
     if (!Array.isArray(hours?.days) || hours.days.length !== 7) {
         return '';
     }
 
-    const today = getLondonNow()?.day;
+    const today = now?.day;
     const rows = DAY_NAMES.map((dayName, i) => {
         const todayClass = i === today ? ' class="is-today"' : '';
         return `<tr${todayClass}><th scope="row">${dayName}</th><td>${escapeHtml(formatHoursSpec(hours.days[i]))}</td></tr>`;
@@ -1855,6 +1896,9 @@ function renderPins(pins) {
     const isDistanceSelected = selectedFuelType == null;
     const markerColorByPinId = buildMarkerColorByPinId(pinList, selectedFuelType);
     updateMapKey(selectedFuelType, markerColorByPinId);
+    // One moment for every station, so their open/closed tags agree.
+    const londonNow = getLondonNow();
+    lastOpenStatusSignature = getOpenStatusSignature(pins, londonNow);
 
     const nextIds = new Set(pinList.map(pin => String(pin.id)));
 
@@ -1890,11 +1934,11 @@ function renderPins(pins) {
         const infoContent = `
             <div class="info-window">
                 <h3>${safeStationName}</h3>
-                ${getStationTagsHtml(pin)}
+                ${getStationTagsHtml(pin, londonNow)}
                 <p class="distance">${getDistanceHtmlForPin(pin, isDistanceSelected)}</p>
                 <div class="prices-header">⛽ Prices:</div>
                 ${getPricesTableHtml(pin, selectedFuelType)}
-                ${getOpeningHoursHtml(pin)}
+                ${getOpeningHoursHtml(pin, londonNow)}
                 <p class="address">📍 Address:<br />${buildAddressLinkHtml(pin)}</p>
                 <p class="phone">📞 Telephone:<br />${phoneHtml}</p>
                 ${getAmenitiesHtml(pin)}
@@ -1969,6 +2013,7 @@ function renderStationInfo(pins) {
         : sortedPinList;
     const selectedFuelType = getSelectedFuelSortValue();
     const isDistanceSelected = selectedFuelType == null;
+    const londonNow = getLondonNow();
 
     announceStationCount(pinsForInfoList.length);
 
@@ -1983,7 +2028,7 @@ function renderStationInfo(pins) {
         return `
         <div class="location-list-item" data-marker-id="${escapeHtml(String(pin.id))}">
             <h3><button type="button" class="station-name-button">${safeStationName}</button></h3>
-            ${getStationTagsHtml(pin)}
+            ${getStationTagsHtml(pin, londonNow)}
             <p class="distance">${getDistanceHtmlForPin(pin, isDistanceSelected)}</p>
             ${getPricesTableHtml(pin, selectedFuelType)}
             <p><button type="button" class="link-button show-route-link" data-route-id="${escapeHtml(String(pin.id))}">Show driving route on map</button></p>
@@ -2075,6 +2120,9 @@ function centerMapOnUserLocation() {
         setLocationInputPlaceholder('Enter a location');
     }
 }
+
+setInterval(refreshOpenStatuses, OPEN_STATUS_REFRESH_MS);
+document.addEventListener('visibilitychange', refreshOpenStatuses);
 
 document.addEventListener('DOMContentLoaded', function() {
     document.getElementById('location-list')?.addEventListener('click', handleLocationListClick);
