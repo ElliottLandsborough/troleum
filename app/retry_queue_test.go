@@ -485,3 +485,45 @@ func TestRetryFetchPagesSaveErrorReturnsFalse(t *testing.T) {
 		t.Fatal("expected false when prices writePageFile fails")
 	}
 }
+
+// Retries must not hit the API while their feed is backing off after
+// failures (e.g. during an outage).
+func TestRetryWorkerRequeuesWhileFeedBacksOff(t *testing.T) {
+	stubFeed(t, pricesFeed)
+	originalQueue := retryQueue
+	originalTickAfter := retryWorkerTickAfter
+	t.Cleanup(func() {
+		retryQueue = originalQueue
+		retryWorkerTickAfter = originalTickAfter
+	})
+
+	retryQueue = &RetryQueue{requests: []RetryRequest{{PageNum: 5, Feed: pricesFeed, AttemptCount: 1}}}
+	pricesFeed.lastCycleComplete = time.Time{}
+	pricesFeed.backoffUntil = time.Now().Add(10 * time.Minute)
+	processed := false
+	pricesFeed.retryPage = func(*OAuthClient, int) bool {
+		processed = true
+		return true
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	ticks := 0
+	retryWorkerTickAfter = func(time.Duration) <-chan time.Time {
+		ticks++
+		if ticks > 1 {
+			cancel()
+		}
+		return firedChan()
+	}
+
+	rateLimiter := time.NewTicker(time.Hour)
+	defer rateLimiter.Stop()
+	retryWorker(ctx, nil, rateLimiter)
+
+	if processed {
+		t.Fatal("expected retry not to be processed while the feed is backing off")
+	}
+	if len(retryQueue.requests) != 1 {
+		t.Fatalf("expected request to be re-queued, got %d", len(retryQueue.requests))
+	}
+}

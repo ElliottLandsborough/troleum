@@ -15,6 +15,7 @@ import (
 	"log"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +35,15 @@ const (
 
 	// A cycle ends early after this many skipped pages in a row.
 	maxConsecutiveSkippedPages = 3
+
+	// After this many failed pages in a row (network error, 429, 5xx) the
+	// feed pauses before each further page, doubling the pause every time.
+	failuresBeforeBackoff = 3
+
+	stationsFailureBackoff    = 5 * time.Minute
+	stationsMaxFailureBackoff = time.Hour
+	pricesFailureBackoff      = 2 * time.Minute
+	pricesMaxFailureBackoff   = 15 * time.Minute
 )
 
 type pageFetchResult int
@@ -60,25 +70,35 @@ type feed struct {
 	apiURL        string // page URL without the batch-number parameter
 	cycleCooldown time.Duration
 
+	// Pause after repeated failures: failureBackoff, doubling up to maxFailureBackoff.
+	failureBackoff    time.Duration
+	maxFailureBackoff time.Duration
+
 	// Swappable in tests.
-	cycleWait func(time.Duration) <-chan time.Time
-	fetchPage func(ctx context.Context, client *OAuthClient, pageNum int, rateLimiter *time.Ticker) pageFetchResult
-	retryPage func(client *OAuthClient, pageNum int) bool
+	cycleWait   func(time.Duration) <-chan time.Time
+	backoffWait func(time.Duration) <-chan time.Time
+	fetchPage   func(ctx context.Context, client *OAuthClient, pageNum int, rateLimiter *time.Ticker) pageFetchResult
+	retryPage   func(client *OAuthClient, pageNum int) bool
 
 	mu                sync.RWMutex
 	lastCycleComplete time.Time
 	maxPagesPerCycle  int
+	retryAfter        time.Duration // Retry-After from the last 429/5xx, used once by run
+	backoffUntil      time.Time     // end of the current failure backoff, if any
 }
 
-func newFeed(name string, requestType RequestType, apiURL string, cycleCooldown time.Duration) *feed {
+func newFeed(name string, requestType RequestType, apiURL string, cycleCooldown, failureBackoff, maxFailureBackoff time.Duration) *feed {
 	f := &feed{
-		name:             name,
-		label:            strings.ToUpper(name),
-		requestType:      requestType,
-		apiURL:           apiURL,
-		cycleCooldown:    cycleCooldown,
-		cycleWait:        time.After,
-		maxPagesPerCycle: defaultMaxPagesPerCycle,
+		name:              name,
+		label:             strings.ToUpper(name),
+		requestType:       requestType,
+		apiURL:            apiURL,
+		cycleCooldown:     cycleCooldown,
+		failureBackoff:    failureBackoff,
+		maxFailureBackoff: maxFailureBackoff,
+		cycleWait:         time.After,
+		backoffWait:       time.After,
+		maxPagesPerCycle:  defaultMaxPagesPerCycle,
 	}
 	f.fetchPage = f.fetchPageFromAPI
 	f.retryPage = f.retryPageFromAPI
@@ -88,9 +108,11 @@ func newFeed(name string, requestType RequestType, apiURL string, cycleCooldown 
 const fuelFinderAPIBaseURL = "https://www.fuel-finder.service.gov.uk/api/v1"
 
 var (
-	stationsFeed = newFeed("stations", RequestTypeStationsPage, fuelFinderAPIBaseURL+"/pfs", stationsCycleCooldown)
-	pricesFeed   = newFeed("prices", RequestTypePricesPage, fuelFinderAPIBaseURL+"/pfs/fuel-prices", pricesCycleCooldown)
-	allFeeds     = []*feed{stationsFeed, pricesFeed}
+	stationsFeed = newFeed("stations", RequestTypeStationsPage, fuelFinderAPIBaseURL+"/pfs",
+		stationsCycleCooldown, stationsFailureBackoff, stationsMaxFailureBackoff)
+	pricesFeed = newFeed("prices", RequestTypePricesPage, fuelFinderAPIBaseURL+"/pfs/fuel-prices",
+		pricesCycleCooldown, pricesFailureBackoff, pricesMaxFailureBackoff)
+	allFeeds = []*feed{stationsFeed, pricesFeed}
 )
 
 func (f *feed) logf(format string, args ...any) {
@@ -164,6 +186,47 @@ func (f *feed) raiseMaxPagesIfReached(pageWithData int) {
 	f.logf("Page %d at the safety cap still had data, raising max pages from %d to %d", pageWithData, oldCap, newCap)
 }
 
+// retryPauseRemaining is how long the retry worker should hold off this
+// feed's retries: while the feed is in its cycle cooldown or backing off
+// after failures.
+func (f *feed) retryPauseRemaining() time.Duration {
+	f.mu.RLock()
+	backoffLeft := time.Until(f.backoffUntil)
+	f.mu.RUnlock()
+	return max(f.cooldownRemaining(), backoffLeft, 0)
+}
+
+// noteRetryAfter records a Retry-After delay from the API for run to honour.
+func (f *feed) noteRetryAfter(d time.Duration) {
+	f.mu.Lock()
+	f.retryAfter = d
+	f.mu.Unlock()
+}
+
+// takeRetryAfter returns and clears the recorded Retry-After delay.
+func (f *feed) takeRetryAfter() time.Duration {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	d := f.retryAfter
+	f.retryAfter = 0
+	return d
+}
+
+// backoffDelay is how long to pause after consecutiveFailures failed pages
+// in a row, given the API's Retry-After (0 if none). It returns 0 when no
+// pause is needed. The result never exceeds maxFailureBackoff.
+func (f *feed) backoffDelay(consecutiveFailures int, retryAfter time.Duration) time.Duration {
+	delay := time.Duration(0)
+	if consecutiveFailures >= failuresBeforeBackoff {
+		delay = f.failureBackoff
+		for i := failuresBeforeBackoff; i < consecutiveFailures && delay < f.maxFailureBackoff; i++ {
+			delay *= 2
+		}
+	}
+	delay = max(delay, retryAfter)
+	return min(delay, f.maxFailureBackoff)
+}
+
 // ---------------------------------------------------------------------------
 // Worker loop
 // ---------------------------------------------------------------------------
@@ -173,6 +236,8 @@ func (f *feed) run(ctx context.Context, client *OAuthClient, rateLimiter *time.T
 	currentPage := 1
 	var cycleStartTime time.Time
 	consecutiveSkippedPages := 0
+	// Not reset when a cycle ends, so an outage keeps backing off across cycles.
+	consecutiveFailures := 0
 
 	restartCycle := func(format string, args ...any) {
 		f.markCycleComplete()
@@ -210,7 +275,14 @@ func (f *feed) run(ctx context.Context, client *OAuthClient, rateLimiter *time.T
 			f.logf("Starting new cycle from page 1")
 		}
 
-		switch f.fetchPage(ctx, client, currentPage, rateLimiter) {
+		result := f.fetchPage(ctx, client, currentPage, rateLimiter)
+		if result == pageFetchRetryLater {
+			consecutiveFailures++
+		} else {
+			consecutiveFailures = 0
+		}
+
+		switch result {
 		case pageFetchCanceled:
 			f.logf("Shutdown requested, stopping fetch worker")
 			return
@@ -234,6 +306,21 @@ func (f *feed) run(ctx context.Context, client *OAuthClient, rateLimiter *time.T
 		case pageFetchRetryLater:
 			consecutiveSkippedPages = 0
 			goToNextPage()
+		}
+
+		if result == pageFetchRetryLater {
+			if delay := f.backoffDelay(consecutiveFailures, f.takeRetryAfter()); delay > 0 {
+				f.logf("%d failed page(s) in a row, backing off for %v before page %d", consecutiveFailures, delay, currentPage)
+				f.mu.Lock()
+				f.backoffUntil = time.Now().Add(delay)
+				f.mu.Unlock()
+				select {
+				case <-ctx.Done():
+					f.logf("Shutdown requested, stopping fetch worker")
+					return
+				case <-f.backoffWait(delay):
+				}
+			}
 		}
 	}
 }
@@ -337,6 +424,10 @@ func (f *feed) handleErrorStatus(resp *http.Response, pageNum int) pageFetchResu
 		return pageFetchFinalPage
 
 	case isRetriableStatusCode(resp.StatusCode):
+		if d := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()); d > 0 {
+			f.logf("API asked us to retry after %v", d)
+			f.noteRetryAfter(d)
+		}
 		retryQueue.add(pageNum, f)
 		return pageFetchRetryLater
 
@@ -413,6 +504,27 @@ func isRetriableStatusCode(statusCode int) bool {
 	}
 
 	return statusCode >= 500 && statusCode <= 599
+}
+
+// parseRetryAfter reads a Retry-After header, given either as seconds or as
+// an HTTP date. It returns 0 if the header is missing or invalid.
+func parseRetryAfter(header string, now time.Time) time.Duration {
+	header = strings.TrimSpace(header)
+	if header == "" {
+		return 0
+	}
+	if seconds, err := strconv.Atoi(header); err == nil {
+		if seconds <= 0 {
+			return 0
+		}
+		return time.Duration(seconds) * time.Second
+	}
+	if at, err := http.ParseTime(header); err == nil {
+		if d := at.Sub(now); d > 0 {
+			return d
+		}
+	}
+	return 0
 }
 
 // isMaintenancePage reports whether body looks like the GOV.UK HTML

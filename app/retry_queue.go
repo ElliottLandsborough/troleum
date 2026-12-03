@@ -97,9 +97,10 @@ func retryWorker(ctx context.Context, client *OAuthClient, rateLimiter *time.Tic
 		}
 		f := req.Feed
 
-		// Retries also respect the feed's cycle cooldown.
-		if waitTime := f.cooldownRemaining(); waitTime > 0 {
-			log.Printf("[RETRY] Postponing %s page %d retry, waiting %v for %v limit", f.label, req.PageNum, waitTime, f.cycleCooldown)
+		// Retries wait while the feed is in its cycle cooldown or backing off
+		// after failures, so they don't add load during an outage.
+		if waitTime := f.retryPauseRemaining(); waitTime > 0 {
+			log.Printf("[RETRY] Postponing %s page %d retry, feed paused for another %v (cooldown or failure backoff)", f.label, req.PageNum, waitTime.Round(time.Second))
 			retryQueue.requeue(req)
 			continue
 		}

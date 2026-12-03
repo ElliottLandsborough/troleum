@@ -68,27 +68,31 @@ func main() {
 		cfg.GovAPIEnabled,
 	)
 	setActiveOAuthClient(client)
-	mainStartGovAPIStatsLogger(ctx, client, govAPIStatsLogInterval)
-
-	// Create rate limiter (20 requests per minute = 1 request every 3 seconds)
-	rateLimiter := mainNewTicker(3 * time.Second)
-	// prod allows 6 requests per minute, so use:
-	// rateLimiter := time.NewTicker(10 * time.Second)
-	defer rateLimiter.Stop()
-
-	// One worker per feed (stations, prices), sharing the rate limiter
-	for _, f := range allFeeds {
-		go mainRunFeed(f, ctx, client, rateLimiter)
-	}
 
 	// Start continuous fuel types cache updates in a goroutine
 	go mainContinuousUpdateCachedFuelTypes(ctx)
 
-	// Start retry worker in a goroutine
-	go mainRetryWorker(ctx, client, rateLimiter)
+	if cfg.GovAPIEnabled {
+		mainStartGovAPIStatsLogger(ctx, client, govAPIStatsLogInterval)
 
-	// Keep main running and allow for other code
-	log.Println("[MAIN] Started continuous data fetching...")
+		// Create rate limiter (20 requests per minute = 1 request every 3 seconds)
+		rateLimiter := mainNewTicker(3 * time.Second)
+		// prod allows 6 requests per minute, so use:
+		// rateLimiter := time.NewTicker(10 * time.Second)
+		defer rateLimiter.Stop()
+
+		// One worker per feed (stations, prices), plus the retry worker, all
+		// sharing the rate limiter
+		for _, f := range allFeeds {
+			go mainRunFeed(f, ctx, client, rateLimiter)
+		}
+		go mainRetryWorker(ctx, client, rateLimiter)
+
+		log.Println("[MAIN] Started continuous data fetching...")
+	} else {
+		log.Println("[MAIN] GOVAPI_ENABLED is off: serving cached data only, not starting fetch or retry workers")
+	}
+
 	log.Println("[MAIN] Press Ctrl+C or send SIGTERM to gracefully shut down")
 
 	// Wait for shutdown signal

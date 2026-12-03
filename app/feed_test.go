@@ -15,14 +15,14 @@ import (
 // stubFeed restores f's hooks and cycle state when the test ends.
 func stubFeed(t *testing.T, f *feed) {
 	t.Helper()
-	origWait, origFetch, origRetry := f.cycleWait, f.fetchPage, f.retryPage
+	origWait, origBackoff, origFetch, origRetry := f.cycleWait, f.backoffWait, f.fetchPage, f.retryPage
 	f.mu.Lock()
-	origLast, origMax := f.lastCycleComplete, f.maxPagesPerCycle
+	origLast, origMax, origRetryAfter, origBackoffUntil := f.lastCycleComplete, f.maxPagesPerCycle, f.retryAfter, f.backoffUntil
 	f.mu.Unlock()
 	t.Cleanup(func() {
-		f.cycleWait, f.fetchPage, f.retryPage = origWait, origFetch, origRetry
+		f.cycleWait, f.backoffWait, f.fetchPage, f.retryPage = origWait, origBackoff, origFetch, origRetry
 		f.mu.Lock()
-		f.lastCycleComplete, f.maxPagesPerCycle = origLast, origMax
+		f.lastCycleComplete, f.maxPagesPerCycle, f.retryAfter, f.backoffUntil = origLast, origMax, origRetryAfter, origBackoffUntil
 		f.mu.Unlock()
 	})
 }
@@ -229,6 +229,105 @@ func TestRaiseMaxPagesIfReached(t *testing.T) {
 		f.raiseMaxPagesIfReached(defaultMaxPagesPerCycle)
 		if got := f.maxPages(); got != defaultMaxPagesPerCycle {
 			t.Fatalf("cap must never exceed %d, got %d", defaultMaxPagesPerCycle, got)
+		}
+	})
+}
+
+func TestBackoffDelay(t *testing.T) {
+	f := newFeed("test", RequestTypePricesPage, "http://example.test", time.Minute, 2*time.Minute, 15*time.Minute)
+	tests := []struct {
+		failures   int
+		retryAfter time.Duration
+		want       time.Duration
+	}{
+		{1, 0, 0},
+		{2, 0, 0},
+		{3, 0, 2 * time.Minute},
+		{4, 0, 4 * time.Minute},
+		{5, 0, 8 * time.Minute},
+		{6, 0, 15 * time.Minute},
+		{50, 0, 15 * time.Minute},
+		{1, 30 * time.Second, 30 * time.Second}, // Retry-After applies before the threshold
+		{3, 10 * time.Minute, 10 * time.Minute}, // the longer of the two wins
+		{1, 24 * time.Hour, 15 * time.Minute},   // capped at the maximum
+	}
+	for _, tt := range tests {
+		if got := f.backoffDelay(tt.failures, tt.retryAfter); got != tt.want {
+			t.Errorf("backoffDelay(%d, %v) = %v, want %v", tt.failures, tt.retryAfter, got, tt.want)
+		}
+	}
+}
+
+func TestParseRetryAfter(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		header string
+		want   time.Duration
+	}{
+		{"", 0},
+		{"120", 2 * time.Minute},
+		{"0", 0},
+		{"-5", 0},
+		{"soon", 0},
+		{now.Add(90 * time.Second).Format(http.TimeFormat), 90 * time.Second},
+		{now.Add(-time.Minute).Format(http.TimeFormat), 0},
+	}
+	for _, tt := range tests {
+		if got := parseRetryAfter(tt.header, now); got != tt.want {
+			t.Errorf("parseRetryAfter(%q) = %v, want %v", tt.header, got, tt.want)
+		}
+	}
+}
+
+func TestFeedRunBacksOffAfterRepeatedFailures(t *testing.T) {
+	forEachFeed(t, func(t *testing.T, f *feed) {
+		var backoffs []time.Duration
+		f.backoffWait = func(d time.Duration) <-chan time.Time {
+			backoffs = append(backoffs, d)
+			return firedChan()
+		}
+		// Pages 1-4 fail, page 5 succeeds, page 6 fails, page 7 is the 404.
+		pages, _ := runFeedWithPages(t, f, func(page int, _ func()) pageFetchResult {
+			switch page {
+			case 5:
+				return pageFetchContinue
+			case 7:
+				return pageFetchFinalPage
+			default:
+				return pageFetchRetryLater
+			}
+		})
+		if len(pages) != 7 {
+			t.Fatalf("expected pages 1-7, got %v", pages)
+		}
+		want := []time.Duration{f.failureBackoff, 2 * f.failureBackoff}
+		if len(backoffs) != len(want) || backoffs[0] != want[0] || backoffs[1] != want[1] {
+			t.Fatalf("expected backoffs %v after failures 3 and 4 (and none after the success resets the count), got %v", want, backoffs)
+		}
+		if f.retryPauseRemaining() <= 0 {
+			t.Fatal("expected retries to be paused while the feed is backing off")
+		}
+	})
+}
+
+func TestFeedRunCancelDuringBackoff(t *testing.T) {
+	forEachFeed(t, func(t *testing.T, f *feed) {
+		ctx, cancel := context.WithCancel(context.Background())
+		f.lastCycleComplete = time.Time{}
+		f.backoffWait = func(time.Duration) <-chan time.Time {
+			cancel()
+			return make(chan time.Time)
+		}
+		calls := 0
+		f.fetchPage = func(context.Context, *OAuthClient, int, *time.Ticker) pageFetchResult {
+			calls++
+			return pageFetchRetryLater
+		}
+		rateLimiter := time.NewTicker(time.Hour)
+		defer rateLimiter.Stop()
+		f.run(ctx, nil, rateLimiter)
+		if calls != failuresBeforeBackoff {
+			t.Fatalf("expected the loop to stop during the first backoff after %d fetches, got %d", failuresBeforeBackoff, calls)
 		}
 	})
 }

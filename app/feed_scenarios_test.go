@@ -72,6 +72,15 @@ type loopRunResult struct {
 	tokenRequests int64
 	retryQueueLen int
 	timedOut      bool
+	backoffs      []time.Duration // pauses run asked for after failures, in order
+}
+
+func (r loopRunResult) totalBackoff() time.Duration {
+	var total time.Duration
+	for _, d := range r.backoffs {
+		total += d
+	}
+	return total
 }
 
 // runOnePricesCycle runs pricesFeed.run until it finishes one cycle and
@@ -102,6 +111,16 @@ func runOnePricesCycle(t *testing.T, api *fakeGovAPI, withCachedToken bool) loop
 	}
 	pricesFeed.fetchPage = pricesFeed.fetchPageFromAPI
 
+	// Record failure backoffs instead of sleeping through them.
+	var backoffsMu sync.Mutex
+	var backoffs []time.Duration
+	pricesFeed.backoffWait = func(d time.Duration) <-chan time.Time {
+		backoffsMu.Lock()
+		backoffs = append(backoffs, d)
+		backoffsMu.Unlock()
+		return firedChan()
+	}
+
 	client := newOAuthClient("https://example.test/token", "id", "secret", "scope", true)
 	client.httpClient = &http.Client{Transport: api}
 	if withCachedToken {
@@ -129,6 +148,9 @@ func runOnePricesCycle(t *testing.T, api *fakeGovAPI, withCachedToken bool) loop
 	res.apiRequests = api.apiRequests.Load()
 	res.tokenRequests = api.tokenRequests.Load()
 	res.retryQueueLen = retryQueue.size()
+	backoffsMu.Lock()
+	res.backoffs = append([]time.Duration(nil), backoffs...)
+	backoffsMu.Unlock()
 	return res
 }
 
@@ -172,12 +194,83 @@ func TestLoopScenarios_PricesCycleIsAlwaysBounded(t *testing.T) {
 		t.Run(sc.name, func(t *testing.T) {
 			api := &fakeGovAPI{respond: sc.respond}
 			res := runOnePricesCycle(t, api, true)
-			t.Logf("api_requests=%d token_requests=%d retry_queue=%d", res.apiRequests, res.tokenRequests, res.retryQueueLen)
+			t.Logf("api_requests=%d token_requests=%d retry_queue=%d backoffs=%d total_backoff=%v", res.apiRequests, res.tokenRequests, res.retryQueueLen, len(res.backoffs), res.totalBackoff())
 			if res.timedOut {
 				t.Fatalf("loop did not reach cooldown within 10s: possible unbounded loop (api_requests=%d)", res.apiRequests)
 			}
 			if res.apiRequests > sc.maxRequests {
 				t.Fatalf("one cycle made %d API requests, expected <= %d", res.apiRequests, sc.maxRequests)
+			}
+		})
+	}
+}
+
+// During an outage (every page fails with a retriable error) the feed must
+// back off: no pause for the first failures, then doubling pauses capped at
+// the feed's maximum, so it makes only a handful of requests per hour.
+func TestLoopScenarios_OutageBacksOff(t *testing.T) {
+	outages := []struct {
+		name    string
+		respond func(int) (*http.Response, error)
+	}{
+		{"500 on every page", func(int) (*http.Response, error) { return httpResp(500, ""), nil }},
+		{"429 on every page", func(int) (*http.Response, error) { return httpResp(429, ""), nil }},
+		{"network down", func(int) (*http.Response, error) { return nil, errors.New("network is unreachable") }},
+	}
+
+	for _, o := range outages {
+		t.Run(o.name, func(t *testing.T) {
+			res := runOnePricesCycle(t, &fakeGovAPI{respond: o.respond}, true)
+			if res.timedOut {
+				t.Fatal("loop did not finish")
+			}
+
+			// Every failure from the 3rd onwards is followed by a pause.
+			wantBackoffs := int(res.apiRequests) - (failuresBeforeBackoff - 1)
+			if len(res.backoffs) != wantBackoffs {
+				t.Fatalf("expected %d backoffs for %d failed requests, got %d", wantBackoffs, res.apiRequests, len(res.backoffs))
+			}
+			want := []time.Duration{2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 15 * time.Minute, 15 * time.Minute}
+			for i, d := range want {
+				if res.backoffs[i] != d {
+					t.Fatalf("backoff %d = %v, want %v (all: %v...)", i, res.backoffs[i], d, res.backoffs[:len(want)])
+				}
+			}
+
+			perHour := float64(res.apiRequests) / res.totalBackoff().Hours()
+			t.Logf("%d requests over %v of backoff = %.1f requests/hour", res.apiRequests, res.totalBackoff().Round(time.Minute), perHour)
+			if perHour > 5 {
+				t.Fatalf("expected at most ~4 requests/hour during an outage, got %.1f", perHour)
+			}
+		})
+	}
+}
+
+// A Retry-After header is honoured even before the failure threshold, and
+// capped at the feed's maximum backoff.
+func TestLoopScenarios_RetryAfterIsHonoured(t *testing.T) {
+	for _, tc := range []struct {
+		header string
+		want   time.Duration
+	}{
+		{"600", 10 * time.Minute},
+		{"86400", pricesMaxFailureBackoff},
+	} {
+		t.Run(tc.header, func(t *testing.T) {
+			api := &fakeGovAPI{respond: func(p int) (*http.Response, error) {
+				if p == 1 {
+					r := httpResp(429, "")
+					r.Header.Set("Retry-After", tc.header)
+					return r, nil
+				}
+				if p > 3 {
+					return httpResp(404, ""), nil
+				}
+				return httpResp(200, fullPricesPage(p)), nil
+			}}
+			res := runOnePricesCycle(t, api, true)
+			if len(res.backoffs) != 1 || res.backoffs[0] != tc.want {
+				t.Fatalf("expected one backoff of %v after the 429, got %v", tc.want, res.backoffs)
 			}
 		})
 	}
