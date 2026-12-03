@@ -14,6 +14,8 @@ func TestNormalizeFuelPriceValue(t *testing.T) {
 	}{
 		{name: "already in pence", raw: 152.9, want: 152.9, converted: false},
 		{name: "pounds to pence", raw: 1.609, want: 160.9, converted: true},
+		{name: "tenths of a penny to pence", raw: 1549, want: 154.9, converted: true},
+		{name: "premium price in pence unchanged", raw: 269.9, want: 269.9, converted: false},
 		{name: "zero unchanged", raw: 0, want: 0, converted: false},
 		{name: "negative unchanged", raw: -1, want: -1, converted: false},
 	}
@@ -29,17 +31,32 @@ func TestNormalizeFuelPriceValue(t *testing.T) {
 }
 
 func TestNormalizePriceStationsFuelPrices(t *testing.T) {
+	// Values seen in the real Fuel Finder data.
 	input := []PriceStation{{
-		NodeID:     "station-1",
-		FuelPrices: []FuelPrice{{FuelType: "E10", Price: 1.609}, {FuelType: "DIESEL", Price: 152.9}},
+		NodeID: "station-1",
+		FuelPrices: []FuelPrice{
+			{FuelType: "E10", Price: 1.609},        // pounds
+			{FuelType: "B7_STANDARD", Price: 1879}, // tenths of a penny
+			{FuelType: "DIESEL", Price: 152.9},     // pence
+			{FuelType: "E5", Price: 19},            // not believable
+			{FuelType: "B7_PREMIUM", Price: 0},     // not believable
+			{FuelType: "HVO", Price: 750},          // not believable
+		},
 	}}
 
-	converted := normalizePriceStationsFuelPrices(input)
-	if converted != 1 {
-		t.Fatalf("expected 1 conversion, got %d", converted)
+	converted, dropped := normalizePriceStationsFuelPrices(input)
+	if converted != 2 || dropped != 3 {
+		t.Fatalf("expected 2 conversions and 3 dropped, got %d and %d", converted, dropped)
 	}
-	if input[0].FuelPrices[0].Price != 160.9 {
-		t.Fatalf("expected converted price 160.9, got %v", input[0].FuelPrices[0].Price)
+	want := []FuelPrice{{"E10", 160.9}, {"B7_STANDARD", 187.9}, {"DIESEL", 152.9}}
+	got := input[0].FuelPrices
+	if len(got) != len(want) {
+		t.Fatalf("expected prices %v, got %v", want, got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("expected prices %v, got %v", want, got)
+		}
 	}
 }
 

@@ -3,6 +3,7 @@ package main
 import (
 	"io"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -436,4 +437,50 @@ func abs(f float64) float64 {
 		return -f
 	}
 	return f
+}
+
+// Real stations from the Fuel Finder data. The simplified boundary puts some
+// shoreline stations just outside the land polygons.
+func TestNormalizeUKStationCoordinatesRealCases(t *testing.T) {
+	tests := []struct {
+		name             string
+		lat, lng         float64
+		wantOK           bool
+		wantLat, wantLng float64
+	}{
+		{"Morrisons Fort William, 60 m off the boundary", 56.821156, -5.108528, true, 56.821156, -5.108528},
+		{"Morgan Fuels Heysham, 350 m off the boundary", 54.0456, -2.9095, true, 54.0456, -2.9095},
+		{"Cliftonhill, latitude sign flipped", -55.8607, -4.019, true, 55.8607, -4.019},
+		{"Inland station unchanged", 52.92412, -1.46195, true, 52.92412, -1.46195},
+		{"Mid Irish Sea", 53.5, -5.3, false, 0, 0},
+		{"Mediterranean", 42.258815, -0.288478, false, 0, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			lat, lng, ok := normalizeUKStationCoordinates(tt.lat, tt.lng)
+			if ok != tt.wantOK {
+				t.Fatalf("expected ok=%v, got %v (%v, %v)", tt.wantOK, ok, lat, lng)
+			}
+			if ok && (math.Abs(lat-tt.wantLat) > 1e-4 || math.Abs(lng-tt.wantLng) > 1e-4) {
+				t.Fatalf("expected (%v, %v), got (%v, %v)", tt.wantLat, tt.wantLng, lat, lng)
+			}
+		})
+	}
+}
+
+func TestDistanceToSegment(t *testing.T) {
+	tests := []struct {
+		name           string
+		ax, ay, bx, by float64
+		want           float64
+	}{
+		{"perpendicular to the middle", -1, 2, 1, 2, 2},
+		{"past the end", 3, 4, 5, 4, 5},
+		{"zero-length segment", 3, 4, 3, 4, 5},
+	}
+	for _, tt := range tests {
+		if got := distanceToSegment(tt.ax, tt.ay, tt.bx, tt.by); math.Abs(got-tt.want) > 1e-9 {
+			t.Fatalf("%s: expected %v, got %v", tt.name, tt.want, got)
+		}
+	}
 }

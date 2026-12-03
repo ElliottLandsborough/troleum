@@ -5,6 +5,7 @@ package main
 import (
 	"encoding/json"
 	"log"
+	"math"
 	"os"
 	"sync"
 )
@@ -136,6 +137,60 @@ func isValidUKCoordinate(lat, lng float32) bool {
 	return isWithinUKBounds(lat, lng) && isWithinUKGeofence(lat, lng)
 }
 
+// ukCoastToleranceKm is how far outside the land boundary a station may be.
+// The OSM boundary is simplified, so stations on the shore (harbours, lochs)
+// can fall just outside it.
+const ukCoastToleranceKm = 2.0
+
+// isNearUKCoordinate reports whether a point in the UK bounding box is within
+// ukCoastToleranceKm of the land boundary.
+func isNearUKCoordinate(lat, lng float32) bool {
+	if !isWithinUKBounds(lat, lng) {
+		return false
+	}
+	ukBoundaryOnce.Do(loadUKBoundary)
+	ukPolygonMutex.RLock()
+	defer ukPolygonMutex.RUnlock()
+
+	// Project onto a flat plane in km around the point; accurate enough over
+	// a few km.
+	const kmPerDegreeLat = 110.574
+	kmPerDegreeLng := 111.320 * math.Cos(float64(lat)*math.Pi/180)
+	project := func(p geoPoint) (float64, float64) {
+		return float64(p.lng-lng) * kmPerDegreeLng, float64(p.lat-lat) * kmPerDegreeLat
+	}
+	toleranceDegLat := float32(ukCoastToleranceKm / kmPerDegreeLat)
+	toleranceDegLng := float32(ukCoastToleranceKm / kmPerDegreeLng)
+
+	for _, polygon := range ukGeofencePolygons {
+		for i, j := 0, len(polygon)-1; i < len(polygon); j, i = i, i+1 {
+			a, b := polygon[j], polygon[i]
+			// Skip edges whose bounding box is clearly too far away.
+			if min(a.lat, b.lat) > lat+toleranceDegLat || max(a.lat, b.lat) < lat-toleranceDegLat ||
+				min(a.lng, b.lng) > lng+toleranceDegLng || max(a.lng, b.lng) < lng-toleranceDegLng {
+				continue
+			}
+			ax, ay := project(a)
+			bx, by := project(b)
+			if distanceToSegment(ax, ay, bx, by) <= ukCoastToleranceKm {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// distanceToSegment returns the distance from the origin to the segment
+// from (ax, ay) to (bx, by).
+func distanceToSegment(ax, ay, bx, by float64) float64 {
+	dx, dy := bx-ax, by-ay
+	t := 0.0
+	if lengthSquared := dx*dx + dy*dy; lengthSquared > 0 {
+		t = math.Max(0, math.Min(1, -(ax*dx+ay*dy)/lengthSquared))
+	}
+	return math.Hypot(ax+t*dx, ay+t*dy)
+}
+
 func hasUKGeofenceData() bool {
 	ukBoundaryOnce.Do(loadUKBoundary)
 	ukPolygonMutex.RLock()
@@ -152,15 +207,21 @@ func normalizeUKStationCoordinates(lat, lng float64) (float64, float64, bool) {
 
 	// Try the original and common corruption variants.
 	candidates := []geoPoint{
-		{lat: lat32, lng: lng32},  // original
-		{lat: lng32, lng: lat32},  // swapped
-		{lat: lat32, lng: -lng32}, // longitude sign flipped
-		{lat: lng32, lng: -lat32}, // swapped + longitude sign flipped in swapped form
+		{lat: lat32, lng: lng32},   // original
+		{lat: lng32, lng: lat32},   // swapped
+		{lat: lat32, lng: -lng32},  // longitude sign flipped
+		{lat: lng32, lng: -lat32},  // swapped + longitude sign flipped in swapped form
+		{lat: -lat32, lng: lng32},  // latitude sign flipped
+		{lat: -lat32, lng: -lng32}, // both signs flipped
 	}
 
-	for _, candidate := range candidates {
-		if isValidUKCoordinate(candidate.lat, candidate.lng) {
-			return float64(candidate.lat), float64(candidate.lng), true
+	// Prefer a candidate on land; only then accept one just off the coast,
+	// so an exact repair always wins over a near miss.
+	for _, accept := range []func(lat, lng float32) bool{isValidUKCoordinate, isNearUKCoordinate} {
+		for _, candidate := range candidates {
+			if accept(candidate.lat, candidate.lng) {
+				return float64(candidate.lat), float64(candidate.lng), true
+			}
 		}
 	}
 

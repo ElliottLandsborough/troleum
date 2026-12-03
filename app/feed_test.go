@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -556,7 +557,7 @@ func TestFetchStationsPageBodyAndNodeIDBehavior(t *testing.T) {
 	})
 
 	t.Run("high node id count not last page", func(t *testing.T) {
-		highCountBody := strings.Repeat("node_id,", fullPageNodeIDCount)
+		highCountBody := pageWithNodeIDs(fullPageNodeIDCount)
 		client := testOAuthClientWithRoundTripper(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(highCountBody)), Header: make(http.Header)}, nil
 		}))
@@ -620,7 +621,7 @@ func TestFetchPricesPageStatusAndBodyBehavior(t *testing.T) {
 	})
 
 	t.Run("high node id count not last page", func(t *testing.T) {
-		highCountBody := strings.Repeat("node_id,", fullPageNodeIDCount)
+		highCountBody := pageWithNodeIDs(fullPageNodeIDCount)
 		client := testOAuthClientWithRoundTripper(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(highCountBody)), Header: make(http.Header)}, nil
 		}))
@@ -658,7 +659,7 @@ func TestFetchPageLastPageDetection(t *testing.T) {
 	t.Run("low node id count is not treated as last page", func(t *testing.T) {
 		pricesFeed.maxPagesPerCycle = defaultMaxPagesPerCycle
 
-		body := strings.Repeat("node_id,", fullPageNodeIDCount-1)
+		body := pageWithNodeIDs(fullPageNodeIDCount - 1)
 		client := testOAuthClientWithRoundTripper(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 		}))
@@ -798,5 +799,46 @@ func TestHandleErrorStatusLogsShortPreviewOfLargeBody(t *testing.T) {
 	resp = &http.Response{StatusCode: http.StatusInternalServerError, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(maintenance))}
 	if got := pricesFeed.handleErrorStatus(resp, 3); got != pageFetchSkipPage {
 		t.Fatalf("expected a maintenance page past the first 2 KB to be detected, got %v", got)
+	}
+}
+
+// pageWithNodeIDs returns a valid page body with n records.
+func pageWithNodeIDs(n int) string {
+	records := make([]string, n)
+	for i := range records {
+		records[i] = fmt.Sprintf(`{"node_id":"n%d"}`, i)
+	}
+	return "[" + strings.Join(records, ",") + "]"
+}
+
+// A 200 body that mentions node_id but is not a valid page (e.g. an error
+// message) must not replace the good copy on disk or count as data.
+func TestFetchPageSkipsUndecodablePage(t *testing.T) {
+	resetGlobalMemoryStateForTest()
+	t.Cleanup(resetGlobalMemoryStateForTest)
+	withTempWorkingDir(t)
+	originalQueue := retryQueue
+	retryQueue = &RetryQueue{}
+	t.Cleanup(func() { retryQueue = originalQueue })
+
+	if _, err := writePageFile(testPricePageJSON, 1, "prices"); err != nil {
+		t.Fatal(err)
+	}
+	badBody := `{"success":false,"message":"invalid node_id filter"}`
+	client := testOAuthClientWithRoundTripper(roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(badBody))}, nil
+	}))
+	rateLimiter := time.NewTicker(time.Millisecond)
+	defer rateLimiter.Stop()
+
+	if got := pricesFeed.fetchPageFromAPI(context.Background(), client, 1, rateLimiter); got != pageFetchSkipPage {
+		t.Fatalf("expected pageFetchSkipPage, got %v", got)
+	}
+	if got := pricesFeed.retryPageFromAPI(client, 1); !got {
+		t.Fatal("expected the retry to be dropped")
+	}
+	content, err := os.ReadFile(filepath.Join(pageFilesDir, pageFileName("prices", 1)))
+	if err != nil || string(content) != testPricePageJSON {
+		t.Fatalf("expected the good page file to be kept, got %q (err %v)", content, err)
 	}
 }

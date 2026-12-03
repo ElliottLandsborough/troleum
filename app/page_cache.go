@@ -58,16 +58,17 @@ func pageWorthCaching(pageNum int, feedName string, nodeIDCount int) bool {
 }
 
 // storeStationPage decodes a stations page, caches it, and merges its
-// stations into the store.
-func storeStationPage(pageNum int, jsonString string, nodeIDCount int) {
+// stations into the store. It reports false if the page was empty or did not
+// decode, in which case nothing was stored.
+func storeStationPage(pageNum int, jsonString string, nodeIDCount int) bool {
 	if !pageWorthCaching(pageNum, "stations", nodeIDCount) {
-		return
+		return false
 	}
 
 	stationList, err := decodePagePayload[Station]([]byte(jsonString), pageNum, "stations")
 	if err != nil {
 		log.Printf("[ENRICH] Error processing cached station data for page %d: %v", pageNum, err)
-		return
+		return false
 	}
 
 	sanitizedStations, fixedCoordsCount, droppedCoordsCount := sanitizeStationCoordinates(stationList)
@@ -83,26 +84,27 @@ func storeStationPage(pageNum int, jsonString string, nodeIDCount int) {
 	stationPageCacheMu.Unlock()
 
 	mergeStations(sanitizedStations)
+	return true
 }
 
 // storePricePage decodes a prices page, caches it, and merges its prices
-// into the store.
-func storePricePage(pageNum int, jsonString string, nodeIDCount int) {
+// into the store. It reports false if the page was empty or did not decode,
+// in which case nothing was stored.
+func storePricePage(pageNum int, jsonString string, nodeIDCount int) bool {
 	if !pageWorthCaching(pageNum, "prices", nodeIDCount) {
-		return
+		return false
 	}
 
 	priceStationsList, err := decodePagePayload[PriceStation]([]byte(jsonString), pageNum, "prices")
 	if err != nil {
 		log.Printf("[ENRICH] Error processing cached price data for page %d: %v", pageNum, err)
-		return
+		return false
 	}
 
-	// Some upstream records occasionally arrive in pounds (e.g. 1.55)
-	// while most are in pence (e.g. 155.0). Normalize before merging.
-	normalizedCount := normalizePriceStationsFuelPrices(priceStationsList)
-	if normalizedCount > 0 {
-		log.Printf("[ENRICH] Page %d: normalized %d price value(s) before merge", pageNum, normalizedCount)
+	// Some upstream prices arrive in pounds (1.55) or tenths of a penny
+	// (1549) instead of pence (155.0), and a few are not believable at all.
+	if converted, dropped := normalizePriceStationsFuelPrices(priceStationsList); converted > 0 || dropped > 0 {
+		log.Printf("[ENRICH] Page %d: converted %d and dropped %d price value(s) before merge", pageNum, converted, dropped)
 	}
 
 	pricePageCacheMu.Lock()
@@ -113,6 +115,7 @@ func storePricePage(pageNum int, jsonString string, nodeIDCount int) {
 	pricePageCacheMu.Unlock()
 
 	mergePriceStations(priceStationsList)
+	return true
 }
 
 // deletePagesAbove deletes every cached page numbered above pageNum after

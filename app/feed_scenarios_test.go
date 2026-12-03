@@ -177,7 +177,7 @@ func TestLoopScenarios_PricesCycleIsAlwaysBounded(t *testing.T) {
 		}, 3},
 		{"200 that contains node_id but is not valid JSON", func(int) (*http.Response, error) {
 			return httpResp(200, `garbage "node_id" garbage`), nil
-		}, int64(defaultMaxPagesPerCycle)},
+		}, 3}, // undecodable pages are skipped, and 3 skips end the cycle
 		{"API ignores batch-number (same full page forever)", func(int) (*http.Response, error) {
 			return httpResp(200, fullPricesPage(1)), nil
 		}, int64(defaultMaxPagesPerCycle)},

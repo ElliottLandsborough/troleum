@@ -87,8 +87,8 @@ type feed struct {
 
 // pageStore is where a feed puts the pages it fetches (page_cache.go).
 type pageStore struct {
-	save       func(pageNum int, body string, nodeIDCount int) // decode, cache and merge into the store
-	clearAbove func(lastValidPage int)                         // forget pages past the last one
+	save       func(pageNum int, body string, nodeIDCount int) bool // decode, cache and merge into the store; false if it did not decode
+	clearAbove func(lastValidPage int)                              // forget pages past the last one
 }
 
 func newFeed(name string, apiURL string, pages pageStore, cycleCooldown, failureBackoff, maxFailureBackoff time.Duration) *feed {
@@ -406,7 +406,13 @@ func (f *feed) fetchPageFromAPI(ctx context.Context, client *OAuthClient, pageNu
 	}
 	f.logf("Page %d contains %d node_id occurrences", pageNum, nodeIDCount)
 
-	f.pages.save(pageNum, bodyString, nodeIDCount)
+	// A body can mention node_id without being a valid page (e.g. an error
+	// message). Such a page is skipped: it must not replace the good copy on
+	// disk or count as data.
+	if !f.pages.save(pageNum, bodyString, nodeIDCount) {
+		f.logf("Page %d did not decode as a %s page, skipping it without saving", pageNum, f.name)
+		return pageFetchSkipPage
+	}
 
 	// Save the page to JSON so startup can reload cached responses into memory.
 	if filePath, err := writePageFile(bodyString, pageNum, f.name); err != nil {
@@ -504,7 +510,10 @@ func (f *feed) retryPageFromAPI(client *OAuthClient, pageNum int) bool {
 		return true
 	}
 	logf("Page %d contains %d node_id occurrences", pageNum, nodeIDCount)
-	f.pages.save(pageNum, bodyString, nodeIDCount)
+	if !f.pages.save(pageNum, bodyString, nodeIDCount) {
+		logf("Page %d did not decode as a %s page, dropping retry without saving", pageNum, f.name)
+		return true
+	}
 
 	filePath, err := writePageFile(bodyString, pageNum, f.name)
 	if err != nil {

@@ -26,49 +26,56 @@ type PriceStation struct {
 	FuelPrices []FuelPrice `json:"fuel_prices"`
 }
 
-// normalizeFuelPriceValue converts values that appear to be in pounds (e.g. 1.55)
-// into pence (e.g. 155.0). Most API values are already in pence and are left unchanged.
-func normalizeFuelPriceValue(rawPrice float64) (float64, bool) {
-	if rawPrice > 0 && rawPrice < 10 {
-		// Keep one decimal place in pence where needed (e.g. 1.608 -> 160.8).
-		normalized := math.Round((rawPrice*100)*10) / 10
-		return normalized, true
-	}
+// A believable pump price in pence per litre. Prices outside this range
+// after unit conversion are dropped rather than shown (or ranked as the
+// cheapest station).
+const (
+	minPlausiblePencePerLitre = 50.0
+	maxPlausiblePencePerLitre = 500.0
+)
 
+// normalizeFuelPriceValue converts prices given in other units into pence:
+// pounds (1.55 -> 155.0) and tenths of a penny (1549 -> 154.9). Most API
+// values are already in pence and are left unchanged.
+func normalizeFuelPriceValue(rawPrice float64) (float64, bool) {
+	switch {
+	case rawPrice > 0 && rawPrice < 10:
+		// Keep one decimal place in pence where needed (e.g. 1.608 -> 160.8).
+		return math.Round(rawPrice*100*10) / 10, true
+	case rawPrice >= 1000 && rawPrice < 3000:
+		return math.Round(rawPrice) / 10, true
+	}
 	return rawPrice, false
 }
 
-// normalizePriceStationsFuelPrices normalizes fuel price units across a batch of
-// price stations. It logs each conversion and a batch summary for traceability.
-func normalizePriceStationsFuelPrices(priceStationsList []PriceStation) int {
-	convertedCount := 0
+func isPlausibleFuelPrice(pence float64) bool {
+	return pence >= minPlausiblePencePerLitre && pence <= maxPlausiblePencePerLitre
+}
 
+// normalizePriceStationsFuelPrices converts each price to pence (see
+// normalizeFuelPriceValue) and drops prices that are still not believable.
+// It logs each change and returns how many prices were converted and dropped.
+func normalizePriceStationsFuelPrices(priceStationsList []PriceStation) (converted, dropped int) {
 	for stationIdx := range priceStationsList {
-		for priceIdx := range priceStationsList[stationIdx].FuelPrices {
-			price := &priceStationsList[stationIdx].FuelPrices[priceIdx]
-			normalized, converted := normalizeFuelPriceValue(price.Price)
-			if !converted {
+		station := &priceStationsList[stationIdx]
+		kept := station.FuelPrices[:0]
+		for _, price := range station.FuelPrices {
+			normalized, wasConverted := normalizeFuelPriceValue(price.Price)
+			if !isPlausibleFuelPrice(normalized) {
+				log.Printf("[PRICES] Dropped implausible price: node_id=%s fuel_type=%s raw=%v", station.NodeID, price.FuelType, price.Price)
+				dropped++
 				continue
 			}
-
-			log.Printf(
-				"[PRICES] Normalized price from pounds to pence: node_id=%s fuel_type=%s raw=%.3f normalized=%.1f",
-				priceStationsList[stationIdx].NodeID,
-				price.FuelType,
-				price.Price,
-				normalized,
-			)
-
-			price.Price = normalized
-			convertedCount++
+			if wasConverted {
+				log.Printf("[PRICES] Converted price to pence: node_id=%s fuel_type=%s raw=%v normalized=%.1f", station.NodeID, price.FuelType, price.Price, normalized)
+				price.Price = normalized
+				converted++
+			}
+			kept = append(kept, price)
 		}
+		station.FuelPrices = kept
 	}
-
-	if convertedCount > 0 {
-		log.Printf("[PRICES] Completed normalization: converted %d fuel price value(s) from pounds to pence", convertedCount)
-	}
-
-	return convertedCount
+	return converted, dropped
 }
 
 // fuelTypesCache lists every fuel type seen in the price data. It is
