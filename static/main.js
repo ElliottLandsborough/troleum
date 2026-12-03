@@ -29,6 +29,9 @@ const MARKER_COLOR_DEFAULT = '#4285F4';
 const MARKER_COLOR_CHEAPEST = '#34A853';
 const MARKER_COLOR_MEDIUM = '#FBBC05';
 const MARKER_COLOR_EXPENSIVE = '#EA4335';
+// A station whose price for the selected fuel may be out of date: it is not
+// ranked against the others (see buildMarkerColorByPinId).
+const MARKER_COLOR_STALE = '#9AA0A6';
 const FUEL_TYPE_DISPLAY_ORDER = [
     'E10',
     'E5',
@@ -974,6 +977,8 @@ function getSortedPrices(prices) {
     return [...prices].sort((left, right) => compareFuelTypes(left.fuel_type, right.fuel_type));
 }
 
+// getFuelPriceForType returns the station's price for fuelType and whether
+// it may be out of date, or null if the station has no price for it.
 function getFuelPriceForType(pin, fuelType) {
     if (!Array.isArray(pin?.prices)) {
         return null;
@@ -985,7 +990,10 @@ function getFuelPriceForType(pin, fuelType) {
     }
 
     const numericPrice = Number(matchingPrice.price);
-    return Number.isFinite(numericPrice) ? numericPrice : null;
+    if (!Number.isFinite(numericPrice)) {
+        return null;
+    }
+    return { price: numericPrice, isStale: isPriceStale(matchingPrice.updated_at) };
 }
 
 function buildMarkerColorByPinId(pinList, selectedFuelType) {
@@ -998,14 +1006,25 @@ function buildMarkerColorByPinId(pinList, selectedFuelType) {
         return colorByPinId;
     }
 
-    const pricedPins = pinList.map(pin => ({
-        id: String(pin.id),
-        price: getFuelPriceForType(pin, selectedFuelType),
-    })).filter(entry => entry.price != null);
+    // Only up-to-date prices are ranked, so an old low price cannot show as
+    // the cheapest. Stations with only an old price are grey.
+    const pricedPins = [];
+    pinList.forEach(pin => {
+        const id = String(pin.id);
+        const fuelPrice = getFuelPriceForType(pin, selectedFuelType);
+        if (fuelPrice?.isStale) {
+            colorByPinId.set(id, MARKER_COLOR_STALE);
+        } else if (fuelPrice) {
+            pricedPins.push({ id, price: fuelPrice.price });
+        }
+    });
 
     if (pricedPins.length === 0) {
         pinList.forEach(pin => {
-            colorByPinId.set(String(pin.id), MARKER_COLOR_EXPENSIVE);
+            const id = String(pin.id);
+            if (!colorByPinId.has(id)) {
+                colorByPinId.set(id, MARKER_COLOR_EXPENSIVE);
+            }
         });
         return colorByPinId;
     }
@@ -1042,23 +1061,20 @@ function getSortedPinsForSelection(pinList) {
         return pinList;
     }
 
+    // Up-to-date prices first, cheapest first; then prices that may be out of
+    // date, cheapest first; then stations without a price, by name.
+    const rank = fuelPrice => (fuelPrice == null ? 2 : (fuelPrice.isStale ? 1 : 0));
     return [...pinList].sort((left, right) => {
         const leftPrice = getFuelPriceForType(left, sortValue);
         const rightPrice = getFuelPriceForType(right, sortValue);
-
-        if (leftPrice == null && rightPrice == null) {
+        const rankDifference = rank(leftPrice) - rank(rightPrice);
+        if (rankDifference !== 0) {
+            return rankDifference;
+        }
+        if (leftPrice == null) {
             return String(left.name || '').localeCompare(String(right.name || ''));
         }
-
-        if (leftPrice == null) {
-            return 1;
-        }
-
-        if (rightPrice == null) {
-            return -1;
-        }
-
-        return leftPrice - rightPrice;
+        return leftPrice.price - rightPrice.price;
     });
 }
 
@@ -1111,6 +1127,13 @@ function getDistanceHtml(distance, isDistanceSelected) {
 // Station details: price age, opening hours, facilities
 // ---------------------------------------------------------------------------
 
+// isPriceStale reports whether a price last updated at updatedAt (RFC 3339)
+// may be out of date. An unknown update time is not counted as stale.
+function isPriceStale(updatedAt, now = Date.now()) {
+    const time = Date.parse(updatedAt);
+    return Number.isFinite(time) && now - time >= STALE_PRICE_DAYS * 24 * 60 * MS_PER_MINUTE;
+}
+
 // getPriceUpdatedInfo describes how long ago a price was updated, or returns
 // null if the time is unknown.
 function getPriceUpdatedInfo(updatedAt, now = Date.now()) {
@@ -1136,7 +1159,7 @@ function getPriceUpdatedInfo(updatedAt, now = Date.now()) {
 
     return {
         text,
-        isStale: days >= STALE_PRICE_DAYS,
+        isStale: isPriceStale(updatedAt, now),
         fullDate: londonDateTimeFormat.format(new Date(time)),
     };
 }
