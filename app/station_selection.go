@@ -132,6 +132,21 @@ func haversine(lat1, lon1, lat2, lon2 float64) float64 {
 
 const milesPerKm = 0.621371
 
+// distanceMiles converts a distance in km to miles, rounded to 2 decimal
+// places, as shown to users.
+func distanceMiles(km float64) float64 {
+	return math.Round(km*milesPerKm*100) / 100
+}
+
+// setDistancesFrom sets each station's Distance from (lat, lon), keeping
+// their order.
+func setDistancesFrom(stations []Station, lat, lon float64) {
+	for i := range stations {
+		s := &stations[i]
+		s.Distance = distanceMiles(haversine(lat, lon, float64(s.Location.Latitude), float64(s.Location.Longitude)))
+	}
+}
+
 // sortByDistanceFrom returns the nearest limit stations from (lat, lon),
 // nearest first, with Distance set to the distance in miles (2 decimal
 // places). Each distance is computed once; stations the same distance away
@@ -152,7 +167,7 @@ func sortByDistanceFrom(stations []Station, lat, lon float64, limit int) []Stati
 	sorted := make([]Station, min(limit, len(order)))
 	for i, r := range order[:len(sorted)] {
 		sorted[i] = stations[r.index]
-		sorted[i].Distance = math.Round(r.km*milesPerKm*100) / 100
+		sorted[i].Distance = distanceMiles(r.km)
 	}
 	return sorted
 }

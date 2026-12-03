@@ -22,8 +22,36 @@ type geoPoint struct {
 	lng float32
 }
 
+// ukPolygon is one UK land polygon with its bounding box, so checks can skip
+// polygons nowhere near a point (most of the 878 are small islands).
+type ukPolygon struct {
+	points                         []geoPoint
+	minLat, maxLat, minLng, maxLng float32
+}
+
+func newUKPolygon(points []geoPoint) ukPolygon {
+	p := ukPolygon{points: points}
+	if len(points) == 0 {
+		return p
+	}
+	p.minLat, p.maxLat = points[0].lat, points[0].lat
+	p.minLng, p.maxLng = points[0].lng, points[0].lng
+	for _, pt := range points[1:] {
+		p.minLat, p.maxLat = min(p.minLat, pt.lat), max(p.maxLat, pt.lat)
+		p.minLng, p.maxLng = min(p.minLng, pt.lng), max(p.maxLng, pt.lng)
+	}
+	return p
+}
+
+// boxContains reports whether (lat, lng) is within margin of the polygon's
+// bounding box.
+func (p *ukPolygon) boxContains(lat, lng, latMargin, lngMargin float32) bool {
+	return lat >= p.minLat-latMargin && lat <= p.maxLat+latMargin &&
+		lng >= p.minLng-lngMargin && lng <= p.maxLng+lngMargin
+}
+
 // ukGeofencePolygons holds OSM-derived UK polygons used only for coordinate correction.
-var ukGeofencePolygons = [][]geoPoint{}
+var ukGeofencePolygons = []ukPolygon{}
 var ukPolygonMutex sync.RWMutex
 var ukPolygonLoaded = false
 var ukBoundaryFilePaths = []string{
@@ -57,24 +85,26 @@ func loadUKBoundary() {
 		return
 	}
 
-	var polygons [][][]float64
+	// Each point is a [lat, lng] pair. Decoding into fixed-size float32 pairs
+	// gives one array per polygon instead of one slice per point (about
+	// 88,000 of them), which cut startup allocation from 10.5 MiB to a few.
+	var polygons [][][2]float32
 	if err := json.Unmarshal(data, &polygons); err != nil {
 		log.Printf("[GEO] WARNING: Could not parse OSM UK boundary JSON: %v", err)
 		ukPolygonLoaded = true
 		return
 	}
 
-	loadedPolygons := make([][]geoPoint, 0, len(polygons))
+	loadedPolygons := make([]ukPolygon, 0, len(polygons))
 	for _, polygon := range polygons {
-		converted := make([]geoPoint, 0, len(polygon))
-		for _, point := range polygon {
-			if len(point) >= 2 {
-				converted = append(converted, geoPoint{lat: float32(point[0]), lng: float32(point[1])})
-			}
+		if len(polygon) < 3 {
+			continue
 		}
-		if len(converted) >= 3 {
-			loadedPolygons = append(loadedPolygons, converted)
+		converted := make([]geoPoint, len(polygon))
+		for i, point := range polygon {
+			converted[i] = geoPoint{lat: point[0], lng: point[1]}
 		}
+		loadedPolygons = append(loadedPolygons, newUKPolygon(converted))
 	}
 
 	if len(loadedPolygons) == 0 {
@@ -125,8 +155,9 @@ func isWithinUKGeofence(lat, lng float32) bool {
 	ukPolygonMutex.RLock()
 	defer ukPolygonMutex.RUnlock()
 
-	for _, polygon := range ukGeofencePolygons {
-		if isPointInPolygon(lat, lng, polygon) {
+	for i := range ukGeofencePolygons {
+		polygon := &ukGeofencePolygons[i]
+		if polygon.boxContains(lat, lng, 0, 0) && isPointInPolygon(lat, lng, polygon.points) {
 			return true
 		}
 	}
@@ -162,9 +193,14 @@ func isNearUKCoordinate(lat, lng float32) bool {
 	toleranceDegLat := float32(ukCoastToleranceKm / kmPerDegreeLat)
 	toleranceDegLng := float32(ukCoastToleranceKm / kmPerDegreeLng)
 
-	for _, polygon := range ukGeofencePolygons {
-		for i, j := 0, len(polygon)-1; i < len(polygon); j, i = i, i+1 {
-			a, b := polygon[j], polygon[i]
+	for p := range ukGeofencePolygons {
+		polygon := &ukGeofencePolygons[p]
+		if !polygon.boxContains(lat, lng, toleranceDegLat, toleranceDegLng) {
+			continue
+		}
+		points := polygon.points
+		for i, j := 0, len(points)-1; i < len(points); j, i = i, i+1 {
+			a, b := points[j], points[i]
 			// Skip edges whose bounding box is clearly too far away.
 			if min(a.lat, b.lat) > lat+toleranceDegLat || max(a.lat, b.lat) < lat-toleranceDegLat ||
 				min(a.lng, b.lng) > lng+toleranceDegLng || max(a.lng, b.lng) < lng-toleranceDegLng {

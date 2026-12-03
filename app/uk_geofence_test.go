@@ -13,7 +13,10 @@ func setUKGeofenceStateForTest(polygons [][]geoPoint, loaded bool) func() {
 	ukPolygonMutex.Lock()
 	prevPolygons := ukGeofencePolygons
 	prevLoaded := ukPolygonLoaded
-	ukGeofencePolygons = polygons
+	ukGeofencePolygons = make([]ukPolygon, len(polygons))
+	for i, points := range polygons {
+		ukGeofencePolygons[i] = newUKPolygon(points)
+	}
 	ukPolygonLoaded = loaded
 	ukPolygonMutex.Unlock()
 
@@ -460,5 +463,18 @@ func TestSanitizeStationCoordinatesKeepsPrecision(t *testing.T) {
 	}
 	if got := sanitized[0].Location; got.Latitude != 53.483959 || got.Longitude != -2.244644 {
 		t.Fatalf("expected coordinates unchanged, got (%v, %v)", got.Latitude, got.Longitude)
+	}
+}
+
+func TestNewUKPolygonBoundingBox(t *testing.T) {
+	p := newUKPolygon([]geoPoint{{lat: 50, lng: -5}, {lat: 52, lng: -1}, {lat: 51, lng: -6}})
+	if p.minLat != 50 || p.maxLat != 52 || p.minLng != -6 || p.maxLng != -1 {
+		t.Fatalf("unexpected bounds: %+v", p)
+	}
+	if !p.boxContains(51, -3, 0, 0) || p.boxContains(53, -3, 0, 0) {
+		t.Fatal("boxContains wrong without margin")
+	}
+	if !p.boxContains(52.5, -3, 1, 0) {
+		t.Fatal("expected the margin to widen the box")
 	}
 }

@@ -545,3 +545,27 @@ func TestStationsAPIHandlerEmptyResultHasEmptyDataArray(t *testing.T) {
 		t.Fatalf("expected %s, got %s", want, got)
 	}
 }
+
+// When a bbox holds more than 100 stations they are picked for spread, not
+// sorted by distance, but each one picked still gets its distance.
+func TestStationsAPIHandlerSpreadSelectionSetsDistances(t *testing.T) {
+	seedStationsForBenchmark(2000)
+	t.Cleanup(resetGlobalMemoryStateForTest)
+
+	rec := httptest.NewRecorder()
+	stationsAPIHandler(rec, httptest.NewRequest(http.MethodGet, "/api/stations?bbox=50,-6,58,2&lat=53.48&lng=-2.24", nil))
+
+	var resp stationsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(resp.Data) != maxStationsPerResponse {
+		t.Fatalf("expected %d stations, got %d", maxStationsPerResponse, len(resp.Data))
+	}
+	for _, s := range resp.Data {
+		want := distanceMiles(haversine(53.48, -2.24, float64(s.Lat), float64(s.Lng)))
+		if s.Distance != want {
+			t.Fatalf("station %s: expected distance %v, got %v", s.ID, want, s.Distance)
+		}
+	}
+}
