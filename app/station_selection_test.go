@@ -2,54 +2,55 @@ package main
 
 import (
 	"math"
+	"slices"
 	"testing"
 )
 
-func TestFilterStationsByBoundingBox(t *testing.T) {
-	stationsInput := []Station{{NodeID: "inside", Location: Location{Latitude: 51.5, Longitude: -0.1}}, {NodeID: "boundary", Location: Location{Latitude: 52.0, Longitude: 0.5}}, {NodeID: "outside-lat", Location: Location{Latitude: 53.0, Longitude: 0.0}}, {NodeID: "outside-lng", Location: Location{Latitude: 51.7, Longitude: 1.5}}}
-	filtered := filterStationsByBoundingBox(stationsInput, 51.0, -0.5, 52.0, 0.5)
-	if len(filtered) != 2 {
-		t.Fatalf("expected 2 stations in bbox, got %d", len(filtered))
+func TestStationsQueryMatchesBoundingBox(t *testing.T) {
+	q := stationsQuery{hasBBox: true, minLat: 51.0, minLng: -0.5, maxLat: 52.0, maxLng: 0.5}
+	for _, tt := range []struct {
+		station Station
+		want    bool
+	}{
+		{Station{NodeID: "inside", Location: Location{Latitude: 51.5, Longitude: -0.1}}, true},
+		{Station{NodeID: "on the edge", Location: Location{Latitude: 52.0, Longitude: 0.5}}, true},
+		{Station{NodeID: "outside-lat", Location: Location{Latitude: 53.0, Longitude: 0.0}}, false},
+		{Station{NodeID: "outside-lng", Location: Location{Latitude: 51.7, Longitude: 1.5}}, false},
+	} {
+		if got := q.matches(&tt.station); got != tt.want {
+			t.Errorf("%s: matches = %v, want %v", tt.station.NodeID, got, tt.want)
+		}
 	}
-	if filtered[0].NodeID != "inside" || filtered[1].NodeID != "boundary" {
-		t.Fatalf("unexpected filtered order/content: %#v", filtered)
-	}
-}
-
-func TestSelectFirstStations(t *testing.T) {
-	stationsInput := []Station{{NodeID: "1"}, {NodeID: "2"}, {NodeID: "3"}}
-	selected := selectFirstStations(stationsInput, 2)
-	if len(selected) != 2 {
-		t.Fatalf("expected 2 stations, got %d", len(selected))
-	}
-	if selected[0].NodeID != "1" || selected[1].NodeID != "2" {
-		t.Fatalf("unexpected selected stations: %#v", selected)
-	}
-	all := selectFirstStations(stationsInput, 10)
-	if len(all) != 3 {
-		t.Fatalf("expected original slice when n exceeds len, got %d", len(all))
+	if !(stationsQuery{}).matches(&Station{}) {
+		t.Error("a query without filters should match every station")
 	}
 }
 
-func TestLowestPriceByNodeID(t *testing.T) {
+func TestStationsQueryMatchesFuelType(t *testing.T) {
+	q := stationsQuery{fuelType: "DIESEL"}
+	if !q.matches(&Station{FuelTypes: []string{"E10", "DIESEL"}}) {
+		t.Error("expected a station selling DIESEL to match")
+	}
+	if q.matches(&Station{FuelTypes: []string{"E5"}}) {
+		t.Error("expected a station without DIESEL not to match")
+	}
+	if q.matches(&Station{}) {
+		t.Error("expected a station without fuel types not to match")
+	}
+}
+
+func TestLowestPrices(t *testing.T) {
 	resetGlobalMemoryStateForTest()
 	t.Cleanup(resetGlobalMemoryStateForTest)
 	priceStationsMutex.Lock()
 	priceStations = []PriceStation{{NodeID: "station-1", FuelPrices: []FuelPrice{{FuelType: "E10", Price: 155.0}, {FuelType: "DIESEL", Price: 149.9}}}, {NodeID: "station-2", FuelPrices: []FuelPrice{{FuelType: "E10", Price: 0}, {FuelType: "DIESEL", Price: 160.0}}}, {NodeID: "station-3", FuelPrices: []FuelPrice{{FuelType: "E10", Price: 0}}}}
 	priceStationsIndex = map[string]int{"station-1": 0, "station-2": 1, "station-3": 2}
 	priceStationsMutex.Unlock()
-	lowest := lowestPriceByNodeID()
-	if len(lowest) != 2 {
-		t.Fatalf("expected 2 stations with valid prices, got %d", len(lowest))
-	}
-	if lowest["station-1"] != 149.9 {
-		t.Fatalf("expected station-1 lowest price 149.9, got %v", lowest["station-1"])
-	}
-	if lowest["station-2"] != 160.0 {
-		t.Fatalf("expected station-2 lowest price 160.0, got %v", lowest["station-2"])
-	}
-	if _, exists := lowest["station-3"]; exists {
-		t.Fatal("expected station-3 to be excluded because it has no positive prices")
+
+	got := lowestPrices([]Station{{NodeID: "station-2"}, {NodeID: "station-1"}, {NodeID: "station-3"}, {NodeID: "no-prices"}})
+	want := []float64{160.0, 149.9, math.MaxFloat64, math.MaxFloat64}
+	if !slices.Equal(got, want) {
+		t.Fatalf("expected %v (zero prices ignored, MaxFloat64 when none), got %v", want, got)
 	}
 }
 
@@ -103,22 +104,6 @@ func TestSelectStationsForBoundingBoxDegenerateBbox(t *testing.T) {
 	}
 }
 
-func TestFilterStationsByFuelType(t *testing.T) {
-	stationsInput := []Station{
-		{NodeID: "1", FuelTypes: []string{"E10", "DIESEL"}},
-		{NodeID: "2", FuelTypes: []string{"DIESEL"}},
-		{NodeID: "3", FuelTypes: []string{"E5"}},
-	}
-
-	filtered := filterStationsByFuelType(stationsInput, "DIESEL")
-	if len(filtered) != 2 {
-		t.Fatalf("expected 2 stations with DIESEL, got %d", len(filtered))
-	}
-	if filterStationsByFuelType(stationsInput, "") == nil || len(filterStationsByFuelType(stationsInput, "")) != 3 {
-		t.Fatal("expected empty fuel type to return original stations")
-	}
-}
-
 func TestHaversine(t *testing.T) {
 	if got := haversine(51.5074, -0.1278, 51.5074, -0.1278); got != 0 {
 		t.Fatalf("expected zero distance, got %v", got)
@@ -130,18 +115,33 @@ func TestHaversine(t *testing.T) {
 	}
 }
 
-func TestSortStationsByDistance(t *testing.T) {
+func TestSortByDistanceFrom(t *testing.T) {
 	stationsInput := []Station{
 		{NodeID: "far", Location: Location{Latitude: 55.9533, Longitude: -3.1883}},
 		{NodeID: "near", Location: Location{Latitude: 51.5090, Longitude: -0.12}},
-		{NodeID: "mid", Location: Location{Latitude: 52.4862, Longitude: -1.8904}},
+		{NodeID: "tie-a", Location: Location{Latitude: 52.4862, Longitude: -1.8904}},
+		{NodeID: "tie-b", Location: Location{Latitude: 52.4862, Longitude: -1.8904}},
 	}
 
-	sorted := sortStationsByDistance(stationsInput, 51.5074, -0.1278)
-	if len(sorted) != 3 {
-		t.Fatalf("expected 3 sorted stations, got %d", len(sorted))
+	sorted := sortByDistanceFrom(stationsInput, 51.5074, -0.1278, len(stationsInput))
+
+	var order []string
+	for _, s := range sorted {
+		order = append(order, s.NodeID)
 	}
-	if sorted[0].NodeID != "near" || sorted[1].NodeID != "mid" || sorted[2].NodeID != "far" {
-		t.Fatalf("unexpected station order: %s, %s, %s", sorted[0].NodeID, sorted[1].NodeID, sorted[2].NodeID)
+	if want := []string{"near", "tie-a", "tie-b", "far"}; !slices.Equal(order, want) {
+		t.Fatalf("expected order %v (ties in input order), got %v", want, order)
+	}
+	wantMiles := math.Round(haversine(51.5074, -0.1278, 55.9533, -3.1883)*milesPerKm*100) / 100
+	if sorted[3].Distance != wantMiles {
+		t.Fatalf("expected far station Distance %v miles, got %v", wantMiles, sorted[3].Distance)
+	}
+	if stationsInput[0].Distance != 0 {
+		t.Fatal("expected the input stations to be left unchanged")
+	}
+
+	nearest := sortByDistanceFrom(stationsInput, 51.5074, -0.1278, 2)
+	if len(nearest) != 2 || nearest[0].NodeID != "near" || nearest[1].NodeID != "tie-a" {
+		t.Fatalf("expected the nearest 2 stations near, tie-a, got %v", nearest)
 	}
 }

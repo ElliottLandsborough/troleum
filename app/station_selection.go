@@ -3,58 +3,56 @@
 package main
 
 import (
+	"cmp"
 	"math"
 	"slices"
-	"sort"
 )
 
-func filterStationsByBoundingBox(stations []Station, minLat, minLng, maxLat, maxLng float64) []Station {
-	filtered := make([]Station, 0, len(stations))
-	for _, s := range stations {
-		lat := float64(s.Location.Latitude)
-		lng := float64(s.Location.Longitude)
-		if lat >= minLat && lat <= maxLat && lng >= minLng && lng <= maxLng {
-			filtered = append(filtered, s)
-		}
+// matches reports whether s passes q's fuel type and bounding box filters.
+func (q stationsQuery) matches(s *Station) bool {
+	if q.fuelType != "" && !slices.Contains(s.FuelTypes, q.fuelType) {
+		return false
 	}
-	return filtered
+	if q.hasBBox && !isInBoundingBox(s, q.minLat, q.minLng, q.maxLat, q.maxLng) {
+		return false
+	}
+	return true
 }
 
-func selectFirstStations(stations []Station, n int) []Station {
-	if len(stations) <= n {
-		return stations
-	}
-
-	return stations[:n]
+// isInBoundingBox reports whether s is inside the box, edges included.
+func isInBoundingBox(s *Station, minLat, minLng, maxLat, maxLng float64) bool {
+	lat := float64(s.Location.Latitude)
+	lng := float64(s.Location.Longitude)
+	return lat >= minLat && lat <= maxLat && lng >= minLng && lng <= maxLng
 }
 
-func lowestPriceByNodeID() map[string]float64 {
+// lowestPrices returns the lowest positive price of each station, in the
+// same order (math.MaxFloat64 for a station with no price).
+func lowestPrices(stations []Station) []float64 {
+	lowest := make([]float64, len(stations))
+
 	priceStationsMutex.Lock()
 	defer priceStationsMutex.Unlock()
 
-	lowestByNode := make(map[string]float64, len(priceStations))
-
-	for _, station := range priceStations {
-		lowest := math.MaxFloat64
-		for _, fuelPrice := range station.FuelPrices {
-			if fuelPrice.Price > 0 && fuelPrice.Price < lowest {
-				lowest = fuelPrice.Price
+	for i := range stations {
+		lowest[i] = math.MaxFloat64
+		priceIdx, ok := priceStationsIndex[stations[i].NodeID]
+		if !ok {
+			continue
+		}
+		for _, fuelPrice := range priceStations[priceIdx].FuelPrices {
+			if fuelPrice.Price > 0 && fuelPrice.Price < lowest[i] {
+				lowest[i] = fuelPrice.Price
 			}
 		}
-
-		if lowest < math.MaxFloat64 {
-			lowestByNode[station.NodeID] = lowest
-		}
 	}
-
-	return lowestByNode
+	return lowest
 }
 
-type stationCandidate struct {
-	station Station
-	price   float64
-}
-
+// selectStationsForBoundingBox picks n of the stations spread across the
+// box: it splits the box into a 10x10 grid and takes one station from each
+// cell in turn, cheapest first (by the station's lowest price of any fuel,
+// then node ID).
 func selectStationsForBoundingBox(stations []Station, n int, minLat, minLng, maxLat, maxLng float64) []Station {
 	if len(stations) <= n {
 		return stations
@@ -73,101 +71,46 @@ func selectStationsForBoundingBox(stations []Station, n int, minLat, minLng, max
 		lngRange = 1
 	}
 
-	lowestByNode := lowestPriceByNodeID()
-	buckets := make(map[int][]stationCandidate, gridRows*gridCols)
+	lowest := lowestPrices(stations)
 
-	for _, station := range stations {
-		lat := float64(station.Location.Latitude)
-		lng := float64(station.Location.Longitude)
+	// Each cell holds indexes into stations, so stations are not copied
+	// until they are picked.
+	var cells [gridRows * gridCols][]int
+	for i := range stations {
+		lat := float64(stations[i].Location.Latitude)
+		lng := float64(stations[i].Location.Longitude)
 
-		row := int(((lat - minLat) / latRange) * gridRows)
-		col := int(((lng - minLng) / lngRange) * gridCols)
+		row := min(max(int(((lat-minLat)/latRange)*gridRows), 0), gridRows-1)
+		col := min(max(int(((lng-minLng)/lngRange)*gridCols), 0), gridCols-1)
 
-		if row < 0 {
-			row = 0
-		}
-		if row >= gridRows {
-			row = gridRows - 1
-		}
-
-		if col < 0 {
-			col = 0
-		}
-		if col >= gridCols {
-			col = gridCols - 1
-		}
-
-		price := math.MaxFloat64
-		if p, ok := lowestByNode[station.NodeID]; ok {
-			price = p
-		}
-
-		bucketID := row*gridCols + col
-		buckets[bucketID] = append(buckets[bucketID], stationCandidate{station: station, price: price})
+		cell := row*gridCols + col
+		cells[cell] = append(cells[cell], i)
 	}
 
-	bucketIDs := make([]int, 0, len(buckets))
-	for bucketID, candidates := range buckets {
-		sort.Slice(candidates, func(i, j int) bool {
-			if candidates[i].price == candidates[j].price {
-				return candidates[i].station.NodeID < candidates[j].station.NodeID
+	for _, cell := range cells {
+		slices.SortFunc(cell, func(a, b int) int {
+			if c := cmp.Compare(lowest[a], lowest[b]); c != 0 {
+				return c
 			}
-			return candidates[i].price < candidates[j].price
+			return cmp.Compare(stations[a].NodeID, stations[b].NodeID)
 		})
-		buckets[bucketID] = candidates
-		bucketIDs = append(bucketIDs, bucketID)
 	}
 
-	sort.Ints(bucketIDs)
-
+	// Every station is in a cell and there are more than n of them, so the
+	// rounds always fill selected.
 	selected := make([]Station, 0, n)
-	nextIdxByBucket := make(map[int]int, len(bucketIDs))
-
-	for len(selected) < n {
-		pickedInRound := false
-		for _, bucketID := range bucketIDs {
-			nextIdx := nextIdxByBucket[bucketID]
-			candidates := buckets[bucketID]
-			if nextIdx >= len(candidates) {
+	for round := 0; len(selected) < n; round++ {
+		for _, cell := range cells {
+			if round >= len(cell) {
 				continue
 			}
-
-			selected = append(selected, candidates[nextIdx].station)
-			nextIdxByBucket[bucketID] = nextIdx + 1
-			pickedInRound = true
-
-			if len(selected) >= n {
+			selected = append(selected, stations[cell[round]])
+			if len(selected) == n {
 				break
 			}
 		}
-
-		if !pickedInRound {
-			break
-		}
 	}
-
-	if len(selected) < n {
-		fallback := selectFirstStations(stations, n)
-		return fallback
-	}
-
 	return selected
-}
-
-// filterStationsByFuelType returns the stations that sell fuelType, or all
-// of them if fuelType is "".
-func filterStationsByFuelType(stations []Station, fuelType string) []Station {
-	if fuelType == "" {
-		return stations
-	}
-
-	filtered := make([]Station, 0, len(stations))
-	for _, station := range stations {
-		if slices.Contains(station.FuelTypes, fuelType) {
-			filtered = append(filtered, station)
-		}
-	}
-	return filtered
 }
 
 // haversine returns the distance in kilometres between two lat/lon points.
@@ -187,28 +130,29 @@ func haversine(lat1, lon1, lat2, lon2 float64) float64 {
 	return R * 2 * math.Atan2(math.Sqrt(a), math.Sqrt(1-a))
 }
 
-func sortStationsByDistance(stations []Station, lat, lon float64) []Station {
-	type candidate struct {
-		station  Station
-		distance float64
+const milesPerKm = 0.621371
+
+// sortByDistanceFrom returns the nearest limit stations from (lat, lon),
+// nearest first, with Distance set to the distance in miles (2 decimal
+// places). Each distance is computed once; stations the same distance away
+// keep their order. Only the stations returned are copied.
+func sortByDistanceFrom(stations []Station, lat, lon float64, limit int) []Station {
+	type ranked struct {
+		index int
+		km    float64
 	}
 
-	candidates := make([]candidate, len(stations))
-	for i, s := range stations {
-		candidates[i] = candidate{
-			station:  s,
-			distance: haversine(lat, lon, float64(s.Location.Latitude), float64(s.Location.Longitude)),
-		}
+	order := make([]ranked, len(stations))
+	for i := range stations {
+		s := &stations[i]
+		order[i] = ranked{i, haversine(lat, lon, float64(s.Location.Latitude), float64(s.Location.Longitude))}
 	}
+	slices.SortStableFunc(order, func(a, b ranked) int { return cmp.Compare(a.km, b.km) })
 
-	sort.Slice(candidates, func(i, j int) bool {
-		return candidates[i].distance < candidates[j].distance
-	})
-
-	sortedStations := make([]Station, len(candidates))
-	for i, c := range candidates {
-		sortedStations[i] = c.station
+	sorted := make([]Station, min(limit, len(order)))
+	for i, r := range order[:len(sorted)] {
+		sorted[i] = stations[r.index]
+		sorted[i].Distance = math.Round(r.km*milesPerKm*100) / 100
 	}
-
-	return sortedStations
+	return sorted
 }

@@ -199,30 +199,40 @@ func parseStationsQuery(r *http.Request) (q stationsQuery, badRequest string) {
 // bounding box, sorted by distance (with Distance set in miles) when a
 // location is given, and cut down to maxStationsPerResponse.
 func selectStations(q stationsQuery) []Station {
-	// Work on a copy so sorting and setting Distance don't touch the store.
+	// Copy only the matching stations out of the store, so sorting and
+	// setting Distance don't touch it. They are counted first so the copy is
+	// allocated once at its final size. With no location or bbox the first
+	// matches are the answer, so stop once there are enough.
 	stationsMutex.Lock()
-	matches := make([]Station, len(stations))
-	copy(matches, stations)
+	matchCount := 0
+	for i := range stations {
+		if q.matches(&stations[i]) {
+			matchCount++
+		}
+	}
+	if !q.hasLocation && !q.hasBBox {
+		matchCount = min(matchCount, maxStationsPerResponse)
+	}
+	matches := make([]Station, 0, matchCount)
+	for i := range stations {
+		if len(matches) == matchCount {
+			break
+		}
+		if q.matches(&stations[i]) {
+			matches = append(matches, stations[i])
+		}
+	}
 	stationsMutex.Unlock()
-
-	// A fuel type that no station sells matches no stations.
-	if q.fuelType != "" {
-		matches = filterStationsByFuelType(matches, q.fuelType)
-		log.Printf("[WEB] Found %d stations with fuel type %s", len(matches), q.fuelType)
-	}
-
-	if q.hasBBox {
-		matches = filterStationsByBoundingBox(matches, q.minLat, q.minLng, q.maxLat, q.maxLng)
-		log.Printf("[WEB] Filtered stations to %d within bounding box", len(matches))
-	}
+	log.Printf("[WEB] %d station(s) match fuel type %q and bbox %t", len(matches), q.fuelType, q.hasBBox)
 
 	if q.hasLocation {
-		matches = sortStationsByDistance(matches, q.lat, q.lng)
-		for i := range matches {
-			s := &matches[i]
-			km := haversine(q.lat, q.lng, float64(s.Location.Latitude), float64(s.Location.Longitude))
-			s.Distance = math.Round(km*0.621371*100) / 100 // miles, 2 decimal places
+		// Without a bbox only the nearest maxStationsPerResponse are kept;
+		// with one, the spread selection below needs all of them.
+		keep := len(matches)
+		if !q.hasBBox {
+			keep = maxStationsPerResponse
 		}
+		matches = sortByDistanceFrom(matches, q.lat, q.lng, keep)
 	}
 
 	if len(matches) > maxStationsPerResponse {
@@ -230,7 +240,7 @@ func selectStations(q stationsQuery) []Station {
 			log.Printf("[WEB] More than %d stations in bbox (%d), selecting with spatial spread and cheaper-price preference", maxStationsPerResponse, len(matches))
 			matches = selectStationsForBoundingBox(matches, maxStationsPerResponse, q.minLat, q.minLng, q.maxLat, q.maxLng)
 		} else {
-			matches = selectFirstStations(matches, maxStationsPerResponse)
+			matches = matches[:maxStationsPerResponse]
 		}
 	}
 
