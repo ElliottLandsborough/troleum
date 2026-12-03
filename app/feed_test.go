@@ -173,7 +173,7 @@ func TestFeedRunEndsCycleAfterConsecutiveSkippedPages(t *testing.T) {
 }
 
 func TestFeedRunEndsCycleAtSafetyCap(t *testing.T) {
-	for _, result := range []pageFetchResult{pageFetchContinue, pageFetchSkipPage} {
+	for _, result := range []pageFetchResult{pageFetchRetryLater, pageFetchSkipPage} {
 		forEachFeed(t, func(t *testing.T, f *feed) {
 			f.maxPagesPerCycle = 2
 			pages, waited := runFeedWithPages(t, f, func(int, func()) pageFetchResult { return result })
@@ -185,6 +185,52 @@ func TestFeedRunEndsCycleAtSafetyCap(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFeedRunRaisesCapWhenLastAllowedPageHasData(t *testing.T) {
+	forEachFeed(t, func(t *testing.T, f *feed) {
+		f.maxPagesPerCycle = 2
+		// Pages 1-4 have data, page 5 is the 404.
+		pages, waited := runFeedWithPages(t, f, func(page int, _ func()) pageFetchResult {
+			if page == 5 {
+				return pageFetchFinalPage
+			}
+			return pageFetchContinue
+		})
+		if len(pages) != 5 || pages[4] != 5 {
+			t.Fatalf("expected pages [1 2 3 4 5] past the old cap of 2, got %v", pages)
+		}
+		if !waited {
+			t.Fatal("expected cycle wait after the final page")
+		}
+	})
+}
+
+func TestRaiseMaxPagesIfReached(t *testing.T) {
+	forEachFeed(t, func(t *testing.T, f *feed) {
+		f.maxPagesPerCycle = 19
+
+		f.raiseMaxPagesIfReached(18)
+		if got := f.maxPages(); got != 19 {
+			t.Fatalf("page below the cap should not raise it, got %d", got)
+		}
+
+		f.raiseMaxPagesIfReached(19)
+		if got := f.maxPages(); got != 19+learnedMaxPagesBuffer {
+			t.Fatalf("expected cap %d after data on the last allowed page, got %d", 19+learnedMaxPagesBuffer, got)
+		}
+
+		f.maxPagesPerCycle = defaultMaxPagesPerCycle - 1
+		f.raiseMaxPagesIfReached(defaultMaxPagesPerCycle - 1)
+		if got := f.maxPages(); got != defaultMaxPagesPerCycle {
+			t.Fatalf("expected cap clamped to %d, got %d", defaultMaxPagesPerCycle, got)
+		}
+
+		f.raiseMaxPagesIfReached(defaultMaxPagesPerCycle)
+		if got := f.maxPages(); got != defaultMaxPagesPerCycle {
+			t.Fatalf("cap must never exceed %d, got %d", defaultMaxPagesPerCycle, got)
+		}
+	})
 }
 
 func TestIsRetriableStatusCode(t *testing.T) {
@@ -304,8 +350,8 @@ func TestFetchPagesRequestErrorQueuesRetry(t *testing.T) {
 			return nil, errors.New("boom")
 		}))
 
-		if got := stationsFeed.fetchPageFromAPI(context.Background(), client, 9, rateLimiter); got != pageFetchContinue {
-			t.Fatalf("expected continue when stations request fails, got %v", got)
+		if got := stationsFeed.fetchPageFromAPI(context.Background(), client, 9, rateLimiter); got != pageFetchRetryLater {
+			t.Fatalf("expected retry-later when stations request fails, got %v", got)
 		}
 		if len(retryQueue.requests) != 1 {
 			t.Fatalf("expected one queued retry, got %d", len(retryQueue.requests))
@@ -321,8 +367,8 @@ func TestFetchPagesRequestErrorQueuesRetry(t *testing.T) {
 			return nil, errors.New("boom")
 		}))
 
-		if got := pricesFeed.fetchPageFromAPI(context.Background(), client, 10, rateLimiter); got != pageFetchContinue {
-			t.Fatalf("expected continue when prices request fails, got %v", got)
+		if got := pricesFeed.fetchPageFromAPI(context.Background(), client, 10, rateLimiter); got != pageFetchRetryLater {
+			t.Fatalf("expected retry-later when prices request fails, got %v", got)
 		}
 		if len(retryQueue.requests) != 1 {
 			t.Fatalf("expected one queued retry, got %d", len(retryQueue.requests))
@@ -349,7 +395,7 @@ func TestFetchStationsPageStatusAndQueueBehavior(t *testing.T) {
 		wantQueued bool
 	}{
 		{name: "not found is last page", statusCode: http.StatusNotFound, body: "", want: pageFetchFinalPage, wantQueued: false},
-		{name: "server error queued retry", statusCode: http.StatusInternalServerError, body: "", want: pageFetchContinue, wantQueued: true},
+		{name: "server error queued retry", statusCode: http.StatusInternalServerError, body: "", want: pageFetchRetryLater, wantQueued: true},
 		{name: "bad request skips page", statusCode: http.StatusBadRequest, body: "", want: pageFetchSkipPage, wantQueued: false},
 		{name: "maintenance html skips page regardless of status", statusCode: http.StatusServiceUnavailable, body: "<!DOCTYPE html><html class=\"govuk-template\"><head><title>Maintainance</title></head></html>", want: pageFetchSkipPage, wantQueued: false},
 	}
@@ -391,8 +437,8 @@ func TestFetchStationsPageBodyAndNodeIDBehavior(t *testing.T) {
 			return &http.Response{StatusCode: http.StatusOK, Body: failingReadCloser{}, Header: make(http.Header)}, nil
 		}))
 
-		if got := stationsFeed.fetchPageFromAPI(context.Background(), client, 1, rateLimiter); got != pageFetchContinue {
-			t.Fatalf("expected continue when body read fails, got %v", got)
+		if got := stationsFeed.fetchPageFromAPI(context.Background(), client, 1, rateLimiter); got != pageFetchRetryLater {
+			t.Fatalf("expected retry-later when body read fails, got %v", got)
 		}
 		if len(retryQueue.requests) != 1 {
 			t.Fatalf("expected one queued retry, got %d", len(retryQueue.requests))
@@ -438,7 +484,7 @@ func TestFetchPricesPageStatusAndBodyBehavior(t *testing.T) {
 			wantQueued bool
 		}{
 			{http.StatusNotFound, "", pageFetchFinalPage, false},
-			{http.StatusTooManyRequests, "", pageFetchContinue, true},
+			{http.StatusTooManyRequests, "", pageFetchRetryLater, true},
 			{http.StatusBadRequest, "", pageFetchSkipPage, false},
 			{http.StatusServiceUnavailable, "<!DOCTYPE html><html class=\"govuk-template\"><head><title>Maintainance</title></head></html>", pageFetchSkipPage, false},
 		}
@@ -465,8 +511,8 @@ func TestFetchPricesPageStatusAndBodyBehavior(t *testing.T) {
 			return &http.Response{StatusCode: http.StatusOK, Body: failingReadCloser{}, Header: make(http.Header)}, nil
 		}))
 
-		if got := pricesFeed.fetchPageFromAPI(context.Background(), client, 7, rateLimiter); got != pageFetchContinue {
-			t.Fatalf("expected continue when body read fails, got %v", got)
+		if got := pricesFeed.fetchPageFromAPI(context.Background(), client, 7, rateLimiter); got != pageFetchRetryLater {
+			t.Fatalf("expected retry-later when body read fails, got %v", got)
 		}
 		if len(retryQueue.requests) != 1 {
 			t.Fatalf("expected one queued retry, got %d", len(retryQueue.requests))
@@ -545,8 +591,8 @@ func TestFetchStationsPageDoesNotWrite500DumpFile(t *testing.T) {
 	}))
 
 	got := stationsFeed.fetchPageFromAPI(context.Background(), client, 11, rateLimiter)
-	if got != pageFetchContinue {
-		t.Fatalf("expected continue for 500 response, got %v", got)
+	if got != pageFetchRetryLater {
+		t.Fatalf("expected retry-later for 500 response, got %v", got)
 	}
 
 	errorDir := filepath.Join("json", "errors")
@@ -575,8 +621,8 @@ func TestFetchPricesPageDoesNotWrite500DumpFile(t *testing.T) {
 	}))
 
 	got := pricesFeed.fetchPageFromAPI(context.Background(), client, 12, rateLimiter)
-	if got != pageFetchContinue {
-		t.Fatalf("expected continue for 500 response, got %v", got)
+	if got != pageFetchRetryLater {
+		t.Fatalf("expected retry-later for 500 response, got %v", got)
 	}
 
 	errorDir := filepath.Join("json", "errors")

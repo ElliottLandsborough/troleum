@@ -39,14 +39,18 @@ const (
 type pageFetchResult int
 
 const (
-	// Used until a 404 teaches the feed how many pages there really are.
+	// The most pages a cycle will ever fetch. Also the cap until a 404 teaches
+	// the feed how many pages there really are.
 	defaultMaxPagesPerCycle = 200
 	learnedMaxPagesBuffer   = 3
+)
 
-	pageFetchContinue  pageFetchResult = iota // page done (or queued for retry): go to the next page
-	pageFetchFinalPage                        // API said there are no more pages: end the cycle
-	pageFetchSkipPage                         // page unusable and not worth retrying: go to the next page
-	pageFetchCanceled                         // shutdown requested while waiting to fetch
+const (
+	pageFetchContinue   pageFetchResult = iota // page had data and was stored: go to the next page
+	pageFetchRetryLater                        // page failed and was queued for retry: go to the next page
+	pageFetchFinalPage                         // API said there are no more pages: end the cycle
+	pageFetchSkipPage                          // page unusable and not worth retrying: go to the next page
+	pageFetchCanceled                          // shutdown requested while waiting to fetch
 )
 
 type feed struct {
@@ -143,6 +147,23 @@ func (f *feed) learnMaxPagesFromTerminalPage(terminalPage int) {
 	f.logf("Learned dynamic safety cap from terminal page %d: max pages now %d", terminalPage, learnedCap)
 }
 
+// raiseMaxPagesIfReached grows the cap when the last page it allows still
+// had data, which means the dataset has grown past what the last 404 taught
+// us. The cap never goes above defaultMaxPagesPerCycle.
+func (f *feed) raiseMaxPagesIfReached(pageWithData int) {
+	f.mu.Lock()
+	oldCap := f.maxPagesPerCycle
+	newCap := min(pageWithData+learnedMaxPagesBuffer, defaultMaxPagesPerCycle)
+	if pageWithData < oldCap || newCap <= oldCap {
+		f.mu.Unlock()
+		return
+	}
+	f.maxPagesPerCycle = newCap
+	f.mu.Unlock()
+
+	f.logf("Page %d at the safety cap still had data, raising max pages from %d to %d", pageWithData, oldCap, newCap)
+}
+
 // ---------------------------------------------------------------------------
 // Worker loop
 // ---------------------------------------------------------------------------
@@ -207,6 +228,11 @@ func (f *feed) run(ctx context.Context, client *OAuthClient, rateLimiter *time.T
 
 		case pageFetchContinue:
 			consecutiveSkippedPages = 0
+			f.raiseMaxPagesIfReached(currentPage)
+			goToNextPage()
+
+		case pageFetchRetryLater:
+			consecutiveSkippedPages = 0
 			goToNextPage()
 		}
 	}
@@ -251,7 +277,7 @@ func (f *feed) fetchPageFromAPI(ctx context.Context, client *OAuthClient, pageNu
 	if err != nil {
 		f.logf("Error making request for page %d: %v", pageNum, err)
 		retryQueue.add(pageNum, f)
-		return pageFetchContinue
+		return pageFetchRetryLater
 	}
 	defer resp.Body.Close()
 
@@ -263,7 +289,7 @@ func (f *feed) fetchPageFromAPI(ctx context.Context, client *OAuthClient, pageNu
 	if err != nil {
 		f.logf("Error reading response body for page %d: %v", pageNum, err)
 		retryQueue.add(pageNum, f)
-		return pageFetchContinue
+		return pageFetchRetryLater
 	}
 	bodyString := string(body)
 
@@ -312,7 +338,7 @@ func (f *feed) handleErrorStatus(resp *http.Response, pageNum int) pageFetchResu
 
 	case isRetriableStatusCode(resp.StatusCode):
 		retryQueue.add(pageNum, f)
-		return pageFetchContinue
+		return pageFetchRetryLater
 
 	default:
 		f.logf("Non-retriable status %d on page %d, skipping page and continuing cycle", resp.StatusCode, pageNum)
@@ -358,13 +384,15 @@ func (f *feed) retryPageFromAPI(client *OAuthClient, pageNum int) bool {
 	}
 	bodyString := string(body)
 
+	// Like the main fetch path, a page without any node_id is not stored, so
+	// it cannot overwrite a good cached copy on disk.
 	nodeIDCount := strings.Count(bodyString, "node_id")
-	if nodeIDCount > 0 {
-		logf("Page %d contains %d node_id occurrences", pageNum, nodeIDCount)
-		storePageInMemory(pageNum, bodyString, f.requestType, nodeIDCount)
-	} else {
-		logf("Page %d contains no node_id occurrences", pageNum)
+	if nodeIDCount == 0 {
+		logf("Page %d contains no node_id occurrences, dropping retry without saving", pageNum)
+		return true
 	}
+	logf("Page %d contains %d node_id occurrences", pageNum, nodeIDCount)
+	storePageInMemory(pageNum, bodyString, f.requestType, nodeIDCount)
 
 	filePath, err := writePageFile(bodyString, pageNum, f.name)
 	if err != nil {

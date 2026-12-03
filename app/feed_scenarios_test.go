@@ -208,44 +208,47 @@ func TestLoopScenarios_TokenWithoutExpiryRefetchesEveryRequest(t *testing.T) {
 	}
 }
 
-// If the real number of pages grows beyond the learned cap, pages above it are
-// never fetched again because the cap only changes when a 404 is seen.
-func TestLoopScenarios_LearnedCapNeverGrows(t *testing.T) {
+// When the dataset grows past the cap learned from the last 404, the cap
+// must grow with it so the new pages are still fetched.
+func TestLoopScenarios_LearnedCapGrowsWithDataset(t *testing.T) {
 	pages := 16
-	api := &fakeGovAPI{respond: func(p int) (*http.Response, error) {
+	respond := func(p int) (*http.Response, error) {
 		if p > pages {
 			return httpResp(404, ""), nil
 		}
 		return httpResp(200, fullPricesPage(p)), nil
-	}}
-	runOnePricesCycle(t, api, true)
-	capAfterFirst := pricesFeed.maxPages()
+	}
 
-	// Dataset grows to 25 pages. Run another cycle without resetting the cap.
-	pages = 25
+	runOnePricesCycle(t, &fakeGovAPI{respond: respond}, true)
 	learned := pricesFeed.maxPages()
+	if learned != 16+learnedMaxPagesBuffer {
+		t.Fatalf("expected cap %d learned from the 404 on page 17, got %d", 16+learnedMaxPagesBuffer, learned)
+	}
 
-	api2 := &fakeGovAPI{respond: api.respond}
-	// runOnePricesCycle resets global memory (and cap) so re-apply it.
-	withTempWorkingDir(t)
-	res := func() loopRunResult {
-		origReset := learned
-		r := runOnePricesCycleWithCap(t, api2, origReset)
-		return r
-	}()
-	t.Logf("cap after first cycle=%d, second cycle api_requests=%d (real pages=%d)", capAfterFirst, res.apiRequests, pages)
+	// The dataset grows to 25 pages; run another cycle starting from the
+	// learned cap (runOnePricesCycle resets global state, so re-apply it).
+	pages = 25
+	res := runOnePricesCycleWithCap(t, &fakeGovAPI{respond: respond}, learned)
+	t.Logf("cap before=%d, second cycle api_requests=%d, cap after=%d", learned, res.apiRequests, pricesFeed.maxPages())
+
 	pricePageCacheMu.Lock()
 	_, has25 := pricePageCache[25]
 	pricePageCacheMu.Unlock()
 	if !has25 {
-		t.Errorf("BUG: page 25 was never fetched; cycle stopped at learned cap %d and the cap can only change on a 404", learned)
+		t.Fatalf("page 25 was never fetched; the cycle stopped at the old cap %d", learned)
+	}
+	if res.apiRequests != 26 {
+		t.Fatalf("expected 25 pages + 1 terminal 404 = 26 requests, got %d", res.apiRequests)
+	}
+	if got := pricesFeed.maxPages(); got != 25+learnedMaxPagesBuffer {
+		t.Fatalf("expected cap relearned as %d from the new 404, got %d", 25+learnedMaxPagesBuffer, got)
 	}
 }
 
 func runOnePricesCycleWithCap(t *testing.T, api *fakeGovAPI, capValue int) loopRunResult {
 	t.Helper()
-	// Wrap: reset happens inside runOnePricesCycle, so set the cap from inside
-	// the fake on the first request.
+	// runOnePricesCycle resets global state, so set the cap from inside the
+	// fake on the first request.
 	var once sync.Once
 	inner := api.respond
 	api.respond = func(p int) (*http.Response, error) {

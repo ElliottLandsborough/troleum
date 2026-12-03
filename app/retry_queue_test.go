@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -410,10 +411,19 @@ func TestRetryFetchPricesPageBodyReadError(t *testing.T) {
 	}
 }
 
-func TestRetryFetchPagesZeroNodeIDStillSucceed(t *testing.T) {
+// A retried page with no node_id must leave the queue without replacing the
+// good cached copy, in memory or on disk.
+func TestRetryFetchPagesZeroNodeIDKeepsExistingCopy(t *testing.T) {
 	resetGlobalMemoryStateForTest()
 	t.Cleanup(resetGlobalMemoryStateForTest)
 	withTempWorkingDir(t)
+
+	goodPages := map[*feed]string{stationsFeed: testStationPageJSON, pricesFeed: testPricePageJSON}
+	for f, good := range goodPages {
+		if _, err := writePageFile(good, 20, f.name); err != nil {
+			t.Fatalf("seed %s page file: %v", f.name, err)
+		}
+	}
 
 	client := testOAuthClientWithRoundTripper(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		return &http.Response{
@@ -423,11 +433,17 @@ func TestRetryFetchPagesZeroNodeIDStillSucceed(t *testing.T) {
 		}, nil
 	}))
 
-	if !stationsFeed.retryPageFromAPI(client, 20) {
-		t.Fatal("expected stations retry fetch to succeed for zero-node page")
-	}
-	if !pricesFeed.retryPageFromAPI(client, 20) {
-		t.Fatal("expected prices retry fetch to succeed for zero-node page")
+	for f, good := range goodPages {
+		if !f.retryPageFromAPI(client, 20) {
+			t.Fatalf("expected %s zero-node retry to be dropped from the queue (true)", f.name)
+		}
+		onDisk, err := os.ReadFile(filepath.Join("json", f.name+"_page_20.json"))
+		if err != nil {
+			t.Fatalf("read %s page file: %v", f.name, err)
+		}
+		if string(onDisk) != good {
+			t.Fatalf("expected %s page file to keep its good copy, got %q", f.name, onDisk)
+		}
 	}
 
 	stationPageCacheMu.Lock()
