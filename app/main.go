@@ -27,7 +27,7 @@ type startupSteps struct {
 	initEnrichmentTimer             func(ctx context.Context)
 	loadPageFilesFromDisk           func()
 	loadConfig                      func() Config
-	startWebServer                  func(ctx context.Context) *http.Server
+	startWebServer                  func(ctx context.Context) (*http.Server, error)
 	newOAuthClient                  func(tokenURL, clientID, clientSecret, scope string, govAPIEnabled bool) *OAuthClient
 	startGovAPIStatsLogger          func(ctx context.Context, client *OAuthClient, interval time.Duration)
 	runFeed                         func(f *feed, ctx context.Context, client *OAuthClient, rateLimiter *time.Ticker)
@@ -79,8 +79,11 @@ func main() {
 	// enrich memory from json files on startup
 	startup.loadPageFilesFromDisk()
 
-	// Start web server for saved pages
-	startup.startWebServer(ctx)
+	// Start web server for saved pages. Without it the process is useless,
+	// so exit (and let the supervisor restart us) rather than run on.
+	if _, err := startup.startWebServer(ctx); err != nil {
+		startup.logFatal(err)
+	}
 
 	// Create OAuth client
 	client := startup.newOAuthClient(

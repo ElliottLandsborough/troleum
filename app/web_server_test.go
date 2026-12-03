@@ -386,9 +386,23 @@ func TestSetupWebServer(t *testing.T) {
 	}
 }
 
-func TestStartWebServerReturnsServerAndHandlesCancel(t *testing.T) {
+// useTestWebServerAddr makes startWebServer listen on a free local port.
+func useTestWebServerAddr(t *testing.T) {
+	t.Helper()
+	original := webServerAddr
+	webServerAddr = "127.0.0.1:0"
+	t.Cleanup(func() { webServerAddr = original })
+}
+
+func TestStartWebServerServesAndShutsDownOnCancel(t *testing.T) {
+	useTestWebServerAddr(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	srv := startWebServer(ctx)
+	defer cancel()
+
+	srv, err := startWebServer(ctx)
+	if err != nil {
+		t.Fatalf("startWebServer: %v", err)
+	}
 	if srv == nil {
 		t.Fatal("expected server instance")
 	}
@@ -419,26 +433,25 @@ func TestRequestSchemeBranches(t *testing.T) {
 	})
 }
 
-func TestStartWebServerHandlesListenErrorPath(t *testing.T) {
-	ln, err := net.Listen("tcp", "0.0.0.0:8080")
+func TestStartWebServerReturnsErrorWhenPortInUse(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		t.Skipf("could not reserve test port 8080: %v", err)
+		t.Fatalf("reserve a port: %v", err)
 	}
 	defer ln.Close()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	srv := startWebServer(ctx)
-	if srv == nil {
-		cancel()
-		t.Fatal("expected server instance")
+	original := webServerAddr
+	webServerAddr = ln.Addr().String()
+	t.Cleanup(func() { webServerAddr = original })
+
+	srv, err := startWebServer(context.Background())
+	if err == nil {
+		_ = srv.Close()
+		t.Fatal("expected an error when the port is already in use")
 	}
-
-	time.Sleep(20 * time.Millisecond)
-	cancel()
-
-	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer shutdownCancel()
-	_ = srv.Shutdown(shutdownCtx)
+	if srv != nil {
+		t.Fatal("expected no server when listening fails")
+	}
 }
 
 type failingResponseWriter struct {

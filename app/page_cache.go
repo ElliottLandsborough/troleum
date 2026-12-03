@@ -4,10 +4,13 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -172,42 +175,81 @@ func snapshotPages[T interface{ createdAt() time.Time }](mu *sync.Mutex, cache m
 
 const badPayloadPreviewLength = 100 // characters of a bad payload to include in error messages
 
+// pageRecord is a record type a page decodes into (Station, PriceStation).
+type pageRecord interface {
+	Station | PriceStation
+	nodeID() string
+}
+
+func (s Station) nodeID() string      { return s.NodeID }
+func (p PriceStation) nodeID() string { return p.NodeID }
+
 // decodePagePayload decodes a page body that is either a bare JSON array or
 // wrapped as {"success": ..., "data": [...]}.
-func decodePagePayload[T any](jsonData json.RawMessage, pageNum int, feedName string) ([]T, error) {
-	if len(jsonData) == 0 {
-		return nil, fmt.Errorf("no data found for page %d", pageNum)
-	}
-
-	var result []T
-
-	// First try to unmarshal as wrapped response (with "success" and "data" fields)
-	var wrappedResponse map[string]any
-	err := json.Unmarshal(jsonData, &wrappedResponse)
-	if err == nil {
-		if dataArray, ok := wrappedResponse["data"]; ok {
-			// Re-marshal the data array and unmarshal into our result
-			dataJSON, err := json.Marshal(dataArray)
-			if err == nil {
-				err = json.Unmarshal(dataJSON, &result)
-				if err == nil {
-					return result, nil
-				}
-			}
-		}
-	}
-
-	// If wrapped response fails, try to unmarshal as direct array
-	err = json.Unmarshal(jsonData, &result)
+//
+// Records are decoded one at a time, so one malformed record (say a blank
+// latitude, or a price sent as a string) drops only that record, not the
+// whole page. Records without a node_id are dropped too. A page with no
+// usable records at all is an error, so it can never replace a good copy.
+func decodePagePayload[T pageRecord](jsonData json.RawMessage, pageNum int, feedName string) ([]T, error) {
+	rawRecords, err := splitPageRecords(jsonData)
 	if err != nil {
 		preview := string(jsonData)
 		dataLen := len(preview)
 		if dataLen > badPayloadPreviewLength {
-			preview = preview[:badPayloadPreviewLength] + "..."
+			preview = strings.ToValidUTF8(preview[:badPayloadPreviewLength], "") + "..."
 		}
 		return nil, fmt.Errorf("error unmarshalling %s data for page %d: %v (data length: %d, preview: %s)",
 			feedName, pageNum, err, dataLen, preview)
 	}
 
-	return result, nil
+	records := make([]T, 0, len(rawRecords))
+	skipped := 0
+	var firstSkipReason error
+	for i, raw := range rawRecords {
+		var record T
+		err := json.Unmarshal(raw, &record)
+		if err == nil && record.nodeID() == "" {
+			err = errors.New("no node_id")
+		}
+		if err != nil {
+			if firstSkipReason == nil {
+				firstSkipReason = fmt.Errorf("record %d: %w", i, err)
+			}
+			skipped++
+			continue
+		}
+		records = append(records, record)
+	}
+
+	if skipped > 0 {
+		log.Printf("[ENRICH] Skipped %d of %d %s record(s) on page %d that did not decode (first: %v)",
+			skipped, len(rawRecords), feedName, pageNum, firstSkipReason)
+	}
+	if len(records) == 0 {
+		return nil, fmt.Errorf("no usable %s records on page %d (%d record(s), %d skipped)", feedName, pageNum, len(rawRecords), skipped)
+	}
+	return records, nil
+}
+
+// splitPageRecords returns the raw JSON of each record in a page body.
+func splitPageRecords(jsonData []byte) ([]json.RawMessage, error) {
+	trimmed := bytes.TrimSpace(jsonData)
+	if len(trimmed) == 0 {
+		return nil, errors.New("empty body")
+	}
+
+	var records []json.RawMessage
+	if trimmed[0] == '{' {
+		var wrapped struct {
+			Data []json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(trimmed, &wrapped); err != nil {
+			return nil, err
+		}
+		records = wrapped.Data
+	} else if err := json.Unmarshal(trimmed, &records); err != nil {
+		return nil, err
+	}
+	return records, nil
 }

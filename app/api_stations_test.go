@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"log"
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -516,5 +519,24 @@ func TestStationsAPIHandlerUnknownFuelTypeMatchesNothing(t *testing.T) {
 		if len(resp.Data) != want {
 			t.Fatalf("%q: expected %d stations, got %d", query, want, len(resp.Data))
 		}
+	}
+}
+
+// Query values must not reach the log before they are validated: a newline
+// in one would let a request forge log lines.
+func TestStationsAPIHandlerDoesNotLogUnvalidatedInput(t *testing.T) {
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	req := httptest.NewRequest(http.MethodGet, "/api/stations?lat=51%0A[MAIN]%20forged&lng=1", nil)
+	rec := httptest.NewRecorder()
+	stationsAPIHandler(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d", rec.Code)
+	}
+	if strings.Contains(logs.String(), "forged") {
+		t.Fatalf("unvalidated input reached the log:\n%s", logs.String())
 	}
 }

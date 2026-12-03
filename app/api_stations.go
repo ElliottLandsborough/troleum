@@ -153,7 +153,6 @@ func parseStationsQuery(r *http.Request) (q stationsQuery, badRequest string) {
 
 	lat := params.Get("lat")
 	lng := params.Get("lng")
-	log.Printf("[WEB] Received request for stations with fuel type '%s' and location (%s, %s)", q.fuelType, lat, lng)
 	if lat != "" && !latLngPattern.MatchString(lat) {
 		return q, "Invalid lat parameter: must be a valid decimal number"
 	}
@@ -196,6 +195,9 @@ func parseStationsQuery(r *http.Request) (q stationsQuery, badRequest string) {
 		q.hasLocation = true
 	}
 
+	// Logged only once validated, so a request cannot put arbitrary text
+	// (e.g. newlines forging log lines) into the log.
+	log.Printf("[WEB] Received request for stations with fuel type %q, location %q,%q, bbox %t", q.fuelType, lat, lng, q.hasBBox)
 	return q, ""
 }
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"sync"
@@ -25,7 +26,7 @@ func stubStartup(t *testing.T) {
 		initEnrichmentTimer:             func(context.Context) {},
 		loadPageFilesFromDisk:           func() {},
 		loadConfig:                      func() Config { return Config{ClientID: "id", ClientSecret: "secret"} },
-		startWebServer:                  func(context.Context) *http.Server { return nil },
+		startWebServer:                  func(context.Context) (*http.Server, error) { return nil, nil },
 		newOAuthClient:                  func(string, string, string, string, bool) *OAuthClient { return &OAuthClient{} },
 		startGovAPIStatsLogger:          func(context.Context, *OAuthClient, time.Duration) {},
 		runFeed:                         func(*feed, context.Context, *OAuthClient, *time.Ticker) {},
@@ -74,7 +75,7 @@ func TestMainStartupAndGracefulShutdown(t *testing.T) {
 	stubStartup(t)
 	var steps []string
 	startup.loadPageFilesFromDisk = func() { steps = append(steps, "load pages") }
-	startup.startWebServer = func(context.Context) *http.Server { steps = append(steps, "web server"); return nil }
+	startup.startWebServer = func(context.Context) (*http.Server, error) { steps = append(steps, "web server"); return nil, nil }
 	startup.sleep = func(time.Duration) { steps = append(steps, "shutdown wait") }
 
 	main()
@@ -98,6 +99,22 @@ func TestMainFailsFastWhenBoundaryDataUnavailable(t *testing.T) {
 	defer func() {
 		if r := recover(); r == nil {
 			t.Fatal("expected panic from fatal path")
+		}
+	}()
+
+	main()
+}
+
+func TestMainFailsFastWhenWebServerCannotListen(t *testing.T) {
+	stubStartup(t)
+	startup.startWebServer = func(context.Context) (*http.Server, error) {
+		return nil, errors.New("address already in use")
+	}
+	startup.logFatal = func(...any) { panic("fatal") }
+
+	defer func() {
+		if r := recover(); r == nil {
+			t.Fatal("expected main to exit when the web server cannot listen")
 		}
 	}()
 

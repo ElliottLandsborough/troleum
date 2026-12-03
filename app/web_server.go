@@ -4,6 +4,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -164,6 +166,9 @@ func canonicalHostRedirect(next http.Handler) http.Handler {
 	})
 }
 
+// webServerAddr is the address the web server listens on. Swappable in tests.
+var webServerAddr = "0.0.0.0:8080"
+
 func setupWebServer() *http.Server {
 	mux := http.NewServeMux()
 
@@ -208,7 +213,7 @@ func setupWebServer() *http.Server {
 	mux.Handle("/assets/android-chrome-512x512.png", serveCachedFile("assets/android-chrome-512x512.png"))
 
 	return &http.Server{
-		Addr:           "0.0.0.0:8080",
+		Addr:           webServerAddr,
 		Handler:        securityHeaders(canonicalHostRedirect(mux)),
 		MaxHeaderBytes: 1 << 20,          // 1MB max for request headers (URL + all headers combined)
 		ReadTimeout:    15 * time.Second, // Prevent slowloris attacks
@@ -217,14 +222,21 @@ func setupWebServer() *http.Server {
 	}
 }
 
-// startWebServer starts the web server and handles graceful shutdown
-func startWebServer(ctx context.Context) *http.Server {
+// startWebServer starts listening and serving, and shuts the server down
+// when ctx is canceled. It listens before returning, so an error such as the
+// port already being in use is returned to the caller instead of leaving the
+// process running without a web server.
+func startWebServer(ctx context.Context) (*http.Server, error) {
 	server := setupWebServer()
 
-	// Start server in goroutine
+	listener, err := net.Listen("tcp", server.Addr)
+	if err != nil {
+		return nil, fmt.Errorf("web server could not listen on %s: %w", server.Addr, err)
+	}
+	log.Printf("[WEB] Starting web server on %s", listener.Addr())
+
 	go func() {
-		log.Println("[WEB] Starting web server on :8080")
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("[WEB] Web server error: %v", err)
 		}
 	}()
@@ -245,7 +257,7 @@ func startWebServer(ctx context.Context) *http.Server {
 		}
 	}()
 
-	return server
+	return server, nil
 }
 
 // writeJSON writes data as a compact JSON response.
