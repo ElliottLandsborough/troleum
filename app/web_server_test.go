@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -259,7 +260,7 @@ func TestSetupWebServer(t *testing.T) {
 		t.Fatalf("expected Cross-Origin-Opener-Policy same-origin on api route, got %q", got)
 	}
 
-	statsClient := NewOAuthClient("https://example.test/token", "id", "secret", "scope", true)
+	statsClient := newOAuthClient("https://example.test/token", "id", "secret", "scope", true)
 	setActiveOAuthClient(statsClient)
 	statsClient.statsMu.Lock()
 	statsClient.statsStartedAt = time.Now().Add(-10 * time.Minute)
@@ -378,7 +379,7 @@ func TestSetupWebServer(t *testing.T) {
 
 func TestStartWebServerReturnsServerAndHandlesCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	srv := StartWebServer(ctx)
+	srv := startWebServer(ctx)
 	if srv == nil {
 		t.Fatal("expected server instance")
 	}
@@ -417,7 +418,7 @@ func TestStartWebServerHandlesListenErrorPath(t *testing.T) {
 	defer ln.Close()
 
 	ctx, cancel := context.WithCancel(context.Background())
-	srv := StartWebServer(ctx)
+	srv := startWebServer(ctx)
 	if srv == nil {
 		cancel()
 		t.Fatal("expected server instance")
@@ -429,4 +430,44 @@ func TestStartWebServerHandlesListenErrorPath(t *testing.T) {
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer shutdownCancel()
 	_ = srv.Shutdown(shutdownCtx)
+}
+
+type failingResponseWriter struct {
+	headers http.Header
+}
+
+func (f *failingResponseWriter) Header() http.Header {
+	if f.headers == nil {
+		f.headers = make(http.Header)
+	}
+	return f.headers
+}
+
+func (f *failingResponseWriter) Write([]byte) (int, error) {
+	return 0, errors.New("write failed")
+}
+
+func (f *failingResponseWriter) WriteHeader(int) {}
+
+func TestWriteJSON(t *testing.T) {
+	w := httptest.NewRecorder()
+	if err := writeJSON(w, map[string]any{"ok": true}); err != nil {
+		t.Fatalf("writeJSON returned error: %v", err)
+	}
+	if ct := w.Header().Get("Content-Type"); !strings.Contains(ct, "application/json") {
+		t.Fatalf("expected json content type, got %q", ct)
+	}
+	if strings.TrimSpace(w.Body.String()) != "{\"ok\":true}" {
+		t.Fatalf("unexpected JSON body: %q", w.Body.String())
+	}
+
+	w = httptest.NewRecorder()
+	if err := writeJSON(w, map[string]any{"bad": make(chan int)}); err == nil {
+		t.Fatal("expected marshal error for unsupported type")
+	}
+
+	fw := &failingResponseWriter{}
+	if err := writeJSON(fw, map[string]any{"ok": true}); err == nil {
+		t.Fatal("expected write error to be returned")
+	}
 }

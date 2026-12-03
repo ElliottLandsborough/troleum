@@ -280,7 +280,7 @@ func TestFetchPagesReturnCanceledWhenContextCanceled(t *testing.T) {
 	rateLimiter := time.NewTicker(time.Hour)
 	defer rateLimiter.Stop()
 
-	client := NewOAuthClient("https://example.test/token", "id", "secret", "scope", true)
+	client := newOAuthClient("https://example.test/token", "id", "secret", "scope", true)
 
 	if got := stationsFeed.fetchPageFromAPI(ctx, client, 1, rateLimiter); got != pageFetchCanceled {
 		t.Fatalf("expected canceled stations fetch to return pageFetchCanceled, got %v", got)
@@ -291,15 +291,15 @@ func TestFetchPagesReturnCanceledWhenContextCanceled(t *testing.T) {
 }
 
 func TestFetchPagesRequestErrorQueuesRetry(t *testing.T) {
-	originalQueue := globalRetryQueue
-	globalRetryQueue = &RetryQueue{requests: make([]RetryRequest, 0)}
-	t.Cleanup(func() { globalRetryQueue = originalQueue })
+	originalQueue := retryQueue
+	retryQueue = &RetryQueue{requests: make([]RetryRequest, 0)}
+	t.Cleanup(func() { retryQueue = originalQueue })
 
 	rateLimiter := time.NewTicker(1 * time.Millisecond)
 	defer rateLimiter.Stop()
 
 	t.Run("stations request error queues retry", func(t *testing.T) {
-		globalRetryQueue.requests = nil
+		retryQueue.requests = nil
 		client := testOAuthClientWithRoundTripper(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			return nil, errors.New("boom")
 		}))
@@ -307,16 +307,16 @@ func TestFetchPagesRequestErrorQueuesRetry(t *testing.T) {
 		if got := stationsFeed.fetchPageFromAPI(context.Background(), client, 9, rateLimiter); got != pageFetchContinue {
 			t.Fatalf("expected continue when stations request fails, got %v", got)
 		}
-		if len(globalRetryQueue.requests) != 1 {
-			t.Fatalf("expected one queued retry, got %d", len(globalRetryQueue.requests))
+		if len(retryQueue.requests) != 1 {
+			t.Fatalf("expected one queued retry, got %d", len(retryQueue.requests))
 		}
-		if queued := globalRetryQueue.requests[0]; queued.PageNum != 9 || queued.Feed != stationsFeed {
+		if queued := retryQueue.requests[0]; queued.PageNum != 9 || queued.Feed != stationsFeed {
 			t.Fatalf("unexpected queued request: %+v", queued)
 		}
 	})
 
 	t.Run("prices request error queues retry", func(t *testing.T) {
-		globalRetryQueue.requests = nil
+		retryQueue.requests = nil
 		client := testOAuthClientWithRoundTripper(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			return nil, errors.New("boom")
 		}))
@@ -324,19 +324,19 @@ func TestFetchPagesRequestErrorQueuesRetry(t *testing.T) {
 		if got := pricesFeed.fetchPageFromAPI(context.Background(), client, 10, rateLimiter); got != pageFetchContinue {
 			t.Fatalf("expected continue when prices request fails, got %v", got)
 		}
-		if len(globalRetryQueue.requests) != 1 {
-			t.Fatalf("expected one queued retry, got %d", len(globalRetryQueue.requests))
+		if len(retryQueue.requests) != 1 {
+			t.Fatalf("expected one queued retry, got %d", len(retryQueue.requests))
 		}
-		if queued := globalRetryQueue.requests[0]; queued.PageNum != 10 || queued.Feed != pricesFeed {
+		if queued := retryQueue.requests[0]; queued.PageNum != 10 || queued.Feed != pricesFeed {
 			t.Fatalf("unexpected queued request: %+v", queued)
 		}
 	})
 }
 
 func TestFetchStationsPageStatusAndQueueBehavior(t *testing.T) {
-	originalQueue := globalRetryQueue
-	globalRetryQueue = &RetryQueue{requests: make([]RetryRequest, 0)}
-	t.Cleanup(func() { globalRetryQueue = originalQueue })
+	originalQueue := retryQueue
+	retryQueue = &RetryQueue{requests: make([]RetryRequest, 0)}
+	t.Cleanup(func() { retryQueue = originalQueue })
 
 	rateLimiter := time.NewTicker(1 * time.Millisecond)
 	defer rateLimiter.Stop()
@@ -356,7 +356,7 @@ func TestFetchStationsPageStatusAndQueueBehavior(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			globalRetryQueue.requests = nil
+			retryQueue.requests = nil
 			client := testOAuthClientWithRoundTripper(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				return &http.Response{
 					StatusCode: tt.statusCode,
@@ -369,24 +369,24 @@ func TestFetchStationsPageStatusAndQueueBehavior(t *testing.T) {
 			if got != tt.want {
 				t.Fatalf("stationsFeed.fetchPageFromAPI() = %v, want %v", got, tt.want)
 			}
-			if (len(globalRetryQueue.requests) > 0) != tt.wantQueued {
-				t.Fatalf("queue state mismatch: queued=%v wantQueued=%v", len(globalRetryQueue.requests) > 0, tt.wantQueued)
+			if (len(retryQueue.requests) > 0) != tt.wantQueued {
+				t.Fatalf("queue state mismatch: queued=%v wantQueued=%v", len(retryQueue.requests) > 0, tt.wantQueued)
 			}
 		})
 	}
 }
 
 func TestFetchStationsPageBodyAndNodeIDBehavior(t *testing.T) {
-	originalQueue := globalRetryQueue
-	globalRetryQueue = &RetryQueue{requests: make([]RetryRequest, 0)}
-	t.Cleanup(func() { globalRetryQueue = originalQueue })
+	originalQueue := retryQueue
+	retryQueue = &RetryQueue{requests: make([]RetryRequest, 0)}
+	t.Cleanup(func() { retryQueue = originalQueue })
 
 	withTempWorkingDir(t)
 	rateLimiter := time.NewTicker(1 * time.Millisecond)
 	defer rateLimiter.Stop()
 
 	t.Run("body read error queues retry", func(t *testing.T) {
-		globalRetryQueue.requests = nil
+		retryQueue.requests = nil
 		client := testOAuthClientWithRoundTripper(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusOK, Body: failingReadCloser{}, Header: make(http.Header)}, nil
 		}))
@@ -394,8 +394,8 @@ func TestFetchStationsPageBodyAndNodeIDBehavior(t *testing.T) {
 		if got := stationsFeed.fetchPageFromAPI(context.Background(), client, 1, rateLimiter); got != pageFetchContinue {
 			t.Fatalf("expected continue when body read fails, got %v", got)
 		}
-		if len(globalRetryQueue.requests) != 1 {
-			t.Fatalf("expected one queued retry, got %d", len(globalRetryQueue.requests))
+		if len(retryQueue.requests) != 1 {
+			t.Fatalf("expected one queued retry, got %d", len(retryQueue.requests))
 		}
 	})
 
@@ -410,7 +410,7 @@ func TestFetchStationsPageBodyAndNodeIDBehavior(t *testing.T) {
 	})
 
 	t.Run("high node id count not last page", func(t *testing.T) {
-		highCountBody := strings.Repeat("node_id,", NodeIDCountThreshold)
+		highCountBody := strings.Repeat("node_id,", fullPageNodeIDCount)
 		client := testOAuthClientWithRoundTripper(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(highCountBody)), Header: make(http.Header)}, nil
 		}))
@@ -422,9 +422,9 @@ func TestFetchStationsPageBodyAndNodeIDBehavior(t *testing.T) {
 }
 
 func TestFetchPricesPageStatusAndBodyBehavior(t *testing.T) {
-	originalQueue := globalRetryQueue
-	globalRetryQueue = &RetryQueue{requests: make([]RetryRequest, 0)}
-	t.Cleanup(func() { globalRetryQueue = originalQueue })
+	originalQueue := retryQueue
+	retryQueue = &RetryQueue{requests: make([]RetryRequest, 0)}
+	t.Cleanup(func() { retryQueue = originalQueue })
 
 	withTempWorkingDir(t)
 	rateLimiter := time.NewTicker(1 * time.Millisecond)
@@ -444,7 +444,7 @@ func TestFetchPricesPageStatusAndBodyBehavior(t *testing.T) {
 		}
 
 		for _, tc := range cases {
-			globalRetryQueue.requests = nil
+			retryQueue.requests = nil
 			client := testOAuthClientWithRoundTripper(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				return &http.Response{StatusCode: tc.statusCode, Body: io.NopCloser(strings.NewReader(tc.body)), Header: make(http.Header)}, nil
 			}))
@@ -453,14 +453,14 @@ func TestFetchPricesPageStatusAndBodyBehavior(t *testing.T) {
 			if got != tc.want {
 				t.Fatalf("pricesFeed.fetchPageFromAPI() = %v, want %v", got, tc.want)
 			}
-			if (len(globalRetryQueue.requests) > 0) != tc.wantQueued {
+			if (len(retryQueue.requests) > 0) != tc.wantQueued {
 				t.Fatalf("queue state mismatch for status %d", tc.statusCode)
 			}
 		}
 	})
 
 	t.Run("body read error queues retry", func(t *testing.T) {
-		globalRetryQueue.requests = nil
+		retryQueue.requests = nil
 		client := testOAuthClientWithRoundTripper(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusOK, Body: failingReadCloser{}, Header: make(http.Header)}, nil
 		}))
@@ -468,13 +468,13 @@ func TestFetchPricesPageStatusAndBodyBehavior(t *testing.T) {
 		if got := pricesFeed.fetchPageFromAPI(context.Background(), client, 7, rateLimiter); got != pageFetchContinue {
 			t.Fatalf("expected continue when body read fails, got %v", got)
 		}
-		if len(globalRetryQueue.requests) != 1 {
-			t.Fatalf("expected one queued retry, got %d", len(globalRetryQueue.requests))
+		if len(retryQueue.requests) != 1 {
+			t.Fatalf("expected one queued retry, got %d", len(retryQueue.requests))
 		}
 	})
 
 	t.Run("high node id count not last page", func(t *testing.T) {
-		highCountBody := strings.Repeat("node_id,", NodeIDCountThreshold)
+		highCountBody := strings.Repeat("node_id,", fullPageNodeIDCount)
 		client := testOAuthClientWithRoundTripper(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(highCountBody)), Header: make(http.Header)}, nil
 		}))
@@ -485,7 +485,7 @@ func TestFetchPricesPageStatusAndBodyBehavior(t *testing.T) {
 	})
 }
 
-func TestFetchPricesPageLastPageDetection(t *testing.T) {
+func TestFetchPageLastPageDetection(t *testing.T) {
 	resetGlobalMemoryStateForTest()
 	t.Cleanup(resetGlobalMemoryStateForTest)
 	withTempWorkingDir(t)
@@ -512,7 +512,7 @@ func TestFetchPricesPageLastPageDetection(t *testing.T) {
 	t.Run("low node id count is not treated as last page", func(t *testing.T) {
 		pricesFeed.maxPagesPerCycle = defaultMaxPagesPerCycle
 
-		body := strings.Repeat("node_id,", NodeIDCountThreshold-1)
+		body := strings.Repeat("node_id,", fullPageNodeIDCount-1)
 		client := testOAuthClientWithRoundTripper(roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 		}))
@@ -528,9 +528,9 @@ func TestFetchPricesPageLastPageDetection(t *testing.T) {
 }
 
 func TestFetchStationsPageDoesNotWrite500DumpFile(t *testing.T) {
-	originalQueue := globalRetryQueue
-	globalRetryQueue = &RetryQueue{requests: make([]RetryRequest, 0)}
-	t.Cleanup(func() { globalRetryQueue = originalQueue })
+	originalQueue := retryQueue
+	retryQueue = &RetryQueue{requests: make([]RetryRequest, 0)}
+	t.Cleanup(func() { retryQueue = originalQueue })
 
 	withTempWorkingDir(t)
 	rateLimiter := time.NewTicker(1 * time.Millisecond)
@@ -558,9 +558,9 @@ func TestFetchStationsPageDoesNotWrite500DumpFile(t *testing.T) {
 }
 
 func TestFetchPricesPageDoesNotWrite500DumpFile(t *testing.T) {
-	originalQueue := globalRetryQueue
-	globalRetryQueue = &RetryQueue{requests: make([]RetryRequest, 0)}
-	t.Cleanup(func() { globalRetryQueue = originalQueue })
+	originalQueue := retryQueue
+	retryQueue = &RetryQueue{requests: make([]RetryRequest, 0)}
+	t.Cleanup(func() { retryQueue = originalQueue })
 
 	withTempWorkingDir(t)
 	rateLimiter := time.NewTicker(1 * time.Millisecond)

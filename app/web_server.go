@@ -1,7 +1,9 @@
+// HTTP server setup: routes, static files, caching and security headers.
 package main
 
 import (
 	"context"
+	"encoding/json"
 	"log"
 	"net"
 	"net/http"
@@ -190,8 +192,8 @@ func setupWebServer() *http.Server {
 	}
 }
 
-// StartWebServer starts the web server and handles graceful shutdown
-func StartWebServer(ctx context.Context) *http.Server {
+// startWebServer starts the web server and handles graceful shutdown
+func startWebServer(ctx context.Context) *http.Server {
 	server := setupWebServer()
 
 	// Start server in goroutine
@@ -219,4 +221,16 @@ func StartWebServer(ctx context.Context) *http.Server {
 	}()
 
 	return server
+}
+
+// writeJSON writes data as a compact JSON response.
+func writeJSON(w http.ResponseWriter, data interface{}) error {
+	w.Header().Set("Content-Type", "application/json")
+
+	jsonData, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(jsonData)
+	return err
 }

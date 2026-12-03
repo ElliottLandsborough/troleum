@@ -1,3 +1,4 @@
+// Configuration read from environment variables.
 package main
 
 import (
@@ -12,7 +13,7 @@ type Config struct {
 	GovAPIEnabled bool
 }
 
-func LoadConfig() Config {
+func loadConfig() Config {
 	return Config{
 		ClientID:      mustEnv("OAUTH_CLIENT_ID"),
 		ClientSecret:  mustEnv("OAUTH_CLIENT_SECRET"),

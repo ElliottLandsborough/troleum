@@ -1,3 +1,4 @@
+// GET /api/stats: cache freshness, store sizes, gov API usage and timers.
 package main
 
 import (
@@ -128,7 +129,7 @@ func statsAPIHandler(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 
-	if err := writeJSONPretty(w, response); err != nil {
+	if err := writeJSON(w, response); err != nil {
 		http.Error(w, "Failed to encode stats response", http.StatusInternalServerError)
 		return
 	}
@@ -155,25 +156,25 @@ func collectMemoryStats(now time.Time) memoryInfo {
 	fuelTypesCount := len(fuelTypesCache)
 	fuelTypesCacheMutex.Unlock()
 
-	savedStationsPagesMutex.Lock()
-	cachedStationPagesCount := len(savedStationsPages)
+	stationPageCacheMu.Lock()
+	cachedStationPagesCount := len(stationPageCache)
 	oldestStationCachedAt := time.Time{}
-	for _, cache := range savedStationsPages {
+	for _, cache := range stationPageCache {
 		if oldestStationCachedAt.IsZero() || cache.CreatedAt.Before(oldestStationCachedAt) {
 			oldestStationCachedAt = cache.CreatedAt
 		}
 	}
-	savedStationsPagesMutex.Unlock()
+	stationPageCacheMu.Unlock()
 
-	savedPricesPagesMutex.Lock()
-	cachedPricePagesCount := len(savedPricesPages)
+	pricePageCacheMu.Lock()
+	cachedPricePagesCount := len(pricePageCache)
 	oldestPriceCachedAt := time.Time{}
-	for _, cache := range savedPricesPages {
+	for _, cache := range pricePageCache {
 		if oldestPriceCachedAt.IsZero() || cache.CreatedAt.Before(oldestPriceCachedAt) {
 			oldestPriceCachedAt = cache.CreatedAt
 		}
 	}
-	savedPricesPagesMutex.Unlock()
+	pricePageCacheMu.Unlock()
 
 	oldestStationCachedAge := time.Duration(0)
 	if !oldestStationCachedAt.IsZero() {
@@ -316,7 +317,7 @@ func collectRuntimeStats(now time.Time) runtimeInfo {
 	goruntime.ReadMemStats(&memStats)
 
 	return runtimeInfo{
-		RetryQueueLength:            globalRetryQueue.Len(),
+		RetryQueueLength:            retryQueue.size(),
 		PricesMaxPagesPerCycleCap:   pricesFeed.maxPages(),
 		StationsMaxPagesPerCycleCap: stationsFeed.maxPages(),
 		ProcessStartedAt:            runtimeStatsProcessStartedAt.UTC().Format(time.RFC3339),

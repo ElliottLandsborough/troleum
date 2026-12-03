@@ -1,8 +1,7 @@
-package main
-
 // The retry queue holds pages that failed with a retriable error (network
 // error, 429, 5xx). retryWorker takes one every 30 seconds and refetches it,
 // giving up after 3 attempts.
+package main
 
 import (
 	"context"
@@ -25,14 +24,14 @@ type RetryQueue struct {
 	mu       sync.Mutex
 }
 
-var globalRetryQueue = &RetryQueue{
+var retryQueue = &RetryQueue{
 	requests: make([]RetryRequest, 0),
 }
 
 var retryWorkerTickAfter = time.After // swappable in tests
 
-// AddRequest queues a page unless the same page is already queued.
-func (rq *RetryQueue) AddRequest(pageNum int, f *feed) {
+// add queues a page unless the same page is already queued.
+func (rq *RetryQueue) add(pageNum int, f *feed) {
 	rq.mu.Lock()
 	defer rq.mu.Unlock()
 
@@ -59,8 +58,8 @@ func (rq *RetryQueue) requeue(req RetryRequest) {
 	rq.mu.Unlock()
 }
 
-// GetNextRequest removes and returns the oldest request.
-func (rq *RetryQueue) GetNextRequest() (RetryRequest, bool) {
+// next removes and returns the oldest request.
+func (rq *RetryQueue) next() (RetryRequest, bool) {
 	rq.mu.Lock()
 	defer rq.mu.Unlock()
 
@@ -73,11 +72,11 @@ func (rq *RetryQueue) GetNextRequest() (RetryRequest, bool) {
 	return req, true
 }
 
-func (rq *RetryQueue) HasRequests() bool {
-	return rq.Len() > 0
+func (rq *RetryQueue) hasRequests() bool {
+	return rq.size() > 0
 }
 
-func (rq *RetryQueue) Len() int {
+func (rq *RetryQueue) size() int {
 	rq.mu.Lock()
 	defer rq.mu.Unlock()
 	return len(rq.requests)
@@ -92,7 +91,7 @@ func retryWorker(ctx context.Context, client *OAuthClient, rateLimiter *time.Tic
 		case <-retryWorkerTickAfter(30 * time.Second):
 		}
 
-		req, ok := globalRetryQueue.GetNextRequest()
+		req, ok := retryQueue.next()
 		if !ok {
 			continue
 		}
@@ -101,7 +100,7 @@ func retryWorker(ctx context.Context, client *OAuthClient, rateLimiter *time.Tic
 		// Retries also respect the feed's cycle cooldown.
 		if waitTime := f.cooldownRemaining(); waitTime > 0 {
 			log.Printf("[RETRY] Postponing %s page %d retry, waiting %v for %v limit", f.label, req.PageNum, waitTime, f.cycleCooldown)
-			globalRetryQueue.requeue(req)
+			retryQueue.requeue(req)
 			continue
 		}
 
@@ -125,7 +124,7 @@ func retryWorker(ctx context.Context, client *OAuthClient, rateLimiter *time.Tic
 			continue
 		}
 		req.LastAttempt = time.Now()
-		globalRetryQueue.requeue(req)
+		retryQueue.requeue(req)
 		log.Printf("[RETRY] Re-queued %s page %d for retry (attempt %d)", f.label, req.PageNum, req.AttemptCount)
 	}
 }

@@ -83,14 +83,14 @@ func runOnePricesCycle(t *testing.T, api *fakeGovAPI, withCachedToken bool) loop
 
 	stubFeed(t, pricesFeed)
 	pricesFeed.lastCycleComplete = time.Time{}
-	globalRetryQueue.mu.Lock()
-	origQueue := globalRetryQueue.requests
-	globalRetryQueue.requests = nil
-	globalRetryQueue.mu.Unlock()
+	retryQueue.mu.Lock()
+	origQueue := retryQueue.requests
+	retryQueue.requests = nil
+	retryQueue.mu.Unlock()
 	t.Cleanup(func() {
-		globalRetryQueue.mu.Lock()
-		globalRetryQueue.requests = origQueue
-		globalRetryQueue.mu.Unlock()
+		retryQueue.mu.Lock()
+		retryQueue.requests = origQueue
+		retryQueue.mu.Unlock()
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -102,7 +102,7 @@ func runOnePricesCycle(t *testing.T, api *fakeGovAPI, withCachedToken bool) loop
 	}
 	pricesFeed.fetchPage = pricesFeed.fetchPageFromAPI
 
-	client := NewOAuthClient("https://example.test/token", "id", "secret", "scope", true)
+	client := newOAuthClient("https://example.test/token", "id", "secret", "scope", true)
 	client.httpClient = &http.Client{Transport: api}
 	if withCachedToken {
 		client.token = &TokenData{AccessToken: "cached"}
@@ -128,7 +128,7 @@ func runOnePricesCycle(t *testing.T, api *fakeGovAPI, withCachedToken bool) loop
 	}
 	res.apiRequests = api.apiRequests.Load()
 	res.tokenRequests = api.tokenRequests.Load()
-	res.retryQueueLen = globalRetryQueue.Len()
+	res.retryQueueLen = retryQueue.size()
 	return res
 }
 
@@ -234,9 +234,9 @@ func TestLoopScenarios_LearnedCapNeverGrows(t *testing.T) {
 		return r
 	}()
 	t.Logf("cap after first cycle=%d, second cycle api_requests=%d (real pages=%d)", capAfterFirst, res.apiRequests, pages)
-	savedPricesPagesMutex.Lock()
-	_, has25 := savedPricesPages[25]
-	savedPricesPagesMutex.Unlock()
+	pricePageCacheMu.Lock()
+	_, has25 := pricePageCache[25]
+	pricePageCacheMu.Unlock()
 	if !has25 {
 		t.Errorf("BUG: page 25 was never fetched; cycle stopped at learned cap %d and the cap can only change on a 404", learned)
 	}

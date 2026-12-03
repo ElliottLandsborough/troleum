@@ -1,3 +1,4 @@
+// Troleum serves UK fuel prices from the gov Fuel Finder API.
 package main
 
 import (
@@ -9,7 +10,7 @@ import (
 	"time"
 )
 
-const GovAPIStatsLogInterval = 5 * time.Minute
+const govAPIStatsLogInterval = 5 * time.Minute
 
 var (
 	mainWithCancel                      = context.WithCancel
@@ -18,10 +19,10 @@ var (
 	mainLoadUKBoundary                  = loadUKBoundary
 	mainHasUKGeofenceData               = hasUKGeofenceData
 	mainInitEnrichmentTimer             = initEnrichmentTimer
-	mainLoadDataFromJSONFiles           = loadDataFromJSONFiles
-	mainLoadConfig                      = LoadConfig
-	mainStartWebServer                  = StartWebServer
-	mainNewOAuthClient                  = NewOAuthClient
+	mainLoadPageFilesFromDisk           = loadPageFilesFromDisk
+	mainLoadConfig                      = loadConfig
+	mainStartWebServer                  = startWebServer
+	mainNewOAuthClient                  = newOAuthClient
 	mainStartGovAPIStatsLogger          = startGovAPIStatsLogger
 	mainNewTicker                       = time.NewTicker
 	mainRunFeed                         = (*feed).run
@@ -51,7 +52,7 @@ func main() {
 	mainInitEnrichmentTimer(ctx)
 
 	// enrich memory from json files on startup
-	mainLoadDataFromJSONFiles()
+	mainLoadPageFilesFromDisk()
 
 	cfg := mainLoadConfig()
 
@@ -60,14 +61,14 @@ func main() {
 
 	// Create OAuth client
 	client := mainNewOAuthClient(
-		"https://www.fuel-finder.service.gov.uk/api/v1/oauth/generate_access_token",
+		fuelFinderAPIBaseURL+"/oauth/generate_access_token",
 		cfg.ClientID,
 		cfg.ClientSecret,
 		"fuelfinder.read",
 		cfg.GovAPIEnabled,
 	)
 	setActiveOAuthClient(client)
-	mainStartGovAPIStatsLogger(ctx, client, GovAPIStatsLogInterval)
+	mainStartGovAPIStatsLogger(ctx, client, govAPIStatsLogInterval)
 
 	// Create rate limiter (20 requests per minute = 1 request every 3 seconds)
 	rateLimiter := mainNewTicker(3 * time.Second)

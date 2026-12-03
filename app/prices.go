@@ -1,9 +1,12 @@
+// Price records from the prices feed, unit normalisation, and the cache of
+// known fuel types.
 package main
 
 import (
 	"context"
 	"log"
 	"math"
+	"sync"
 	"time"
 )
 
@@ -68,6 +71,13 @@ func normalizePriceStationsFuelPrices(priceStationsList []PriceStation) int {
 	return convertedCount
 }
 
+// fuelTypesCache lists every fuel type seen in the price data. It is
+// refreshed every 5 minutes by continuousUpdateCachedFuelTypes.
+var (
+	fuelTypesCache      []string
+	fuelTypesCacheMutex sync.Mutex
+)
+
 // Update the fuel types cache with the latest unique fuel types from all stations in memory
 func updateFuelTypesCache() {
 	priceStationsMutex.Lock()
@@ -100,28 +110,6 @@ func getCachedFuelTypes() []string {
 	defer fuelTypesCacheMutex.Unlock()
 
 	return append([]string(nil), fuelTypesCache...) // Return a copy to prevent external modification
-}
-
-// return a list of stations that have the specified fuel type available, by checking the fuel types of each station in memory
-func filterStationsByFuelType(stations []Station, fuelType string) []Station {
-	if fuelType == "" {
-		return stations
-	}
-
-	filtered := make([]Station, 0, 100) // Adjust 100 to a better estimate if available
-	for _, station := range stations {
-		// a station has a slice of strings called FuelTypes.
-		// if any of the strings in that slice match the fuelType parameter,
-		// include that station in the filtered results
-		for _, ft := range station.FuelTypes {
-			if ft == fuelType {
-				filtered = append(filtered, station)
-				break
-			}
-		}
-	}
-
-	return filtered
 }
 
 func continuousUpdateCachedFuelTypes(ctx context.Context) {

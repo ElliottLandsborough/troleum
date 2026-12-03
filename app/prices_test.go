@@ -69,22 +69,6 @@ func TestUpdateFuelTypesCacheAndGetCachedFuelTypes(t *testing.T) {
 	}
 }
 
-func TestFilterStationsByFuelType(t *testing.T) {
-	stationsInput := []Station{
-		{NodeID: "1", FuelTypes: []string{"E10", "DIESEL"}},
-		{NodeID: "2", FuelTypes: []string{"DIESEL"}},
-		{NodeID: "3", FuelTypes: []string{"E5"}},
-	}
-
-	filtered := filterStationsByFuelType(stationsInput, "DIESEL")
-	if len(filtered) != 2 {
-		t.Fatalf("expected 2 stations with DIESEL, got %d", len(filtered))
-	}
-	if filterStationsByFuelType(stationsInput, "") == nil || len(filterStationsByFuelType(stationsInput, "")) != 3 {
-		t.Fatal("expected empty fuel type to return original stations")
-	}
-}
-
 func TestContinuousUpdateCachedFuelTypesStopsWhenContextCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

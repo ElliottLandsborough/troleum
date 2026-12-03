@@ -97,7 +97,13 @@ The production image build also stamps a fresh static asset version into the HTM
 
 ## Project Layout
 
-- `app/` contains the Go application code
+- `app/` contains the Go application code (a single `main` package):
+  - `main.go`, `config.go`: startup and environment configuration
+  - `oauth_client.go`: authenticated Fuel Finder API client and request stats
+  - `feed.go`, `retry_queue.go`: background workers that page through the stations and prices feeds, and retry failed pages
+  - `page_cache.go`, `store.go`, `enrichment.go`, `disk_cache.go`: in-memory page cache, station/price stores, hourly rebuild, and on-disk page files
+  - `stations.go`, `prices.go`, `uk_geofence.go`: data types, price normalisation, and UK coordinate checks
+  - `web_server.go`, `api_*.go`, `station_selection.go`, `browser_format.go`: HTTP server, API endpoints, and shaping station data for the frontend
 - `static/` contains the frontend assets served by the app
 - `json/` contains cached API response pages used for local persistence and startup reloads
 

@@ -1,13 +1,12 @@
-package main
-
 // A feed is one of the two paged Fuel Finder datasets (stations or prices).
 // Each feed has its own worker goroutine (feed.run) that walks the pages
 // batch-number=1,2,3... until the API says there are no more, then waits for
 // the feed's cooldown and starts again. Failed pages go to the shared retry
-// queue (queue.go).
+// queue (retry_queue.go).
 //
 // The two feeds share one rate limiter ticker with the retry worker, so all
 // upstream page requests together are limited to one per tick.
+package main
 
 import (
 	"context"
@@ -82,9 +81,11 @@ func newFeed(name string, requestType RequestType, apiURL string, cycleCooldown 
 	return f
 }
 
+const fuelFinderAPIBaseURL = "https://www.fuel-finder.service.gov.uk/api/v1"
+
 var (
-	stationsFeed = newFeed("stations", RequestTypeStationsPage, "https://www.fuel-finder.service.gov.uk/api/v1/pfs", stationsCycleCooldown)
-	pricesFeed   = newFeed("prices", RequestTypePricesPage, "https://www.fuel-finder.service.gov.uk/api/v1/pfs/fuel-prices", pricesCycleCooldown)
+	stationsFeed = newFeed("stations", RequestTypeStationsPage, fuelFinderAPIBaseURL+"/pfs", stationsCycleCooldown)
+	pricesFeed   = newFeed("prices", RequestTypePricesPage, fuelFinderAPIBaseURL+"/pfs/fuel-prices", pricesCycleCooldown)
 	allFeeds     = []*feed{stationsFeed, pricesFeed}
 )
 
@@ -249,7 +250,7 @@ func (f *feed) fetchPageFromAPI(ctx context.Context, client *OAuthClient, pageNu
 	resp, err := client.Do(req)
 	if err != nil {
 		f.logf("Error making request for page %d: %v", pageNum, err)
-		globalRetryQueue.AddRequest(pageNum, f)
+		retryQueue.add(pageNum, f)
 		return pageFetchContinue
 	}
 	defer resp.Body.Close()
@@ -261,7 +262,7 @@ func (f *feed) fetchPageFromAPI(ctx context.Context, client *OAuthClient, pageNu
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		f.logf("Error reading response body for page %d: %v", pageNum, err)
-		globalRetryQueue.AddRequest(pageNum, f)
+		retryQueue.add(pageNum, f)
 		return pageFetchContinue
 	}
 	bodyString := string(body)
@@ -275,10 +276,10 @@ func (f *feed) fetchPageFromAPI(ctx context.Context, client *OAuthClient, pageNu
 	}
 	f.logf("Page %d contains %d node_id occurrences", pageNum, nodeIDCount)
 
-	StoreJSONPageInMemory(pageNum, bodyString, f.requestType, nodeIDCount)
+	storePageInMemory(pageNum, bodyString, f.requestType, nodeIDCount)
 
 	// Save the page to JSON so startup can reload cached responses into memory.
-	if filePath, err := savePageJSON(bodyString, pageNum, f.name); err != nil {
+	if filePath, err := writePageFile(bodyString, pageNum, f.name); err != nil {
 		f.logf("Error saving JSON file for page %d: %v", pageNum, err)
 	} else {
 		f.logf("Saved page %d to file: %s", pageNum, filepath.Base(filePath))
@@ -310,7 +311,7 @@ func (f *feed) handleErrorStatus(resp *http.Response, pageNum int) pageFetchResu
 		return pageFetchFinalPage
 
 	case isRetriableStatusCode(resp.StatusCode):
-		globalRetryQueue.AddRequest(pageNum, f)
+		retryQueue.add(pageNum, f)
 		return pageFetchContinue
 
 	default:
@@ -360,12 +361,12 @@ func (f *feed) retryPageFromAPI(client *OAuthClient, pageNum int) bool {
 	nodeIDCount := strings.Count(bodyString, "node_id")
 	if nodeIDCount > 0 {
 		logf("Page %d contains %d node_id occurrences", pageNum, nodeIDCount)
-		StoreJSONPageInMemory(pageNum, bodyString, f.requestType, nodeIDCount)
+		storePageInMemory(pageNum, bodyString, f.requestType, nodeIDCount)
 	} else {
 		logf("Page %d contains no node_id occurrences", pageNum)
 	}
 
-	filePath, err := savePageJSON(bodyString, pageNum, f.name)
+	filePath, err := writePageFile(bodyString, pageNum, f.name)
 	if err != nil {
 		logf("Error saving JSON file for page %d: %v", pageNum, err)
 		return false

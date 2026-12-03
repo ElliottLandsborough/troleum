@@ -234,31 +234,31 @@ func TestSanitizeStationsForUKMapView(t *testing.T) {
 		},
 	}
 
-	sanitized, fixed, dropped := sanitizeStationsForUKMapViewWithEpsilon(input, 1e-5)
+	sanitized, fixed, dropped := sanitizeStationCoordinatesWithEpsilon(input, 1e-5)
 
 	if len(sanitized) != 2 {
-		t.Fatalf("sanitizeStationsForUKMapView() len = %d, want 2", len(sanitized))
+		t.Fatalf("sanitizeStationCoordinates() len = %d, want 2", len(sanitized))
 	}
 
 	if fixed != 1 {
-		t.Fatalf("sanitizeStationsForUKMapView() fixed = %d, want 1", fixed)
+		t.Fatalf("sanitizeStationCoordinates() fixed = %d, want 1", fixed)
 	}
 
 	if dropped != 1 {
-		t.Fatalf("sanitizeStationsForUKMapView() dropped = %d, want 1", dropped)
+		t.Fatalf("sanitizeStationCoordinates() dropped = %d, want 1", dropped)
 	}
 
 	if sanitized[1].NodeID != "swap" {
-		t.Fatalf("sanitizeStationsForUKMapView() second station = %s, want swap", sanitized[1].NodeID)
+		t.Fatalf("sanitizeStationCoordinates() second station = %s, want swap", sanitized[1].NodeID)
 	}
 
 	if abs(float64(sanitized[1].Location.Latitude)-55.9174088) > 1e-5 || abs(float64(sanitized[1].Location.Longitude)-(-4.3215535)) > 1e-5 {
-		t.Fatalf("sanitizeStationsForUKMapView() swap fix failed, got (%v, %v)", sanitized[1].Location.Latitude, sanitized[1].Location.Longitude)
+		t.Fatalf("sanitizeStationCoordinates() swap fix failed, got (%v, %v)", sanitized[1].Location.Latitude, sanitized[1].Location.Longitude)
 	}
 }
 
-// Helper for test: like sanitizeStationsForUKMapView but uses epsilon for 'fixed' count
-func sanitizeStationsForUKMapViewWithEpsilon(input []Station, epsilon float64) ([]Station, int, int) {
+// Helper for test: like sanitizeStationCoordinates but uses epsilon for 'fixed' count
+func sanitizeStationCoordinatesWithEpsilon(input []Station, epsilon float64) ([]Station, int, int) {
 	sanitized := make([]Station, 0, len(input))
 	fixed := 0
 	dropped := 0

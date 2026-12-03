@@ -15,7 +15,7 @@ func TestMainStartupAndGracefulShutdown(t *testing.T) {
 	origLoadUKBoundary := mainLoadUKBoundary
 	origHasUKGeofenceData := mainHasUKGeofenceData
 	origInitEnrichmentTimer := mainInitEnrichmentTimer
-	origLoadDataFromJSONFiles := mainLoadDataFromJSONFiles
+	origLoadDataFromJSONFiles := mainLoadPageFilesFromDisk
 	origLoadConfig := mainLoadConfig
 	origStartWebServer := mainStartWebServer
 	origNewOAuthClient := mainNewOAuthClient
@@ -33,7 +33,7 @@ func TestMainStartupAndGracefulShutdown(t *testing.T) {
 		mainLoadUKBoundary = origLoadUKBoundary
 		mainHasUKGeofenceData = origHasUKGeofenceData
 		mainInitEnrichmentTimer = origInitEnrichmentTimer
-		mainLoadDataFromJSONFiles = origLoadDataFromJSONFiles
+		mainLoadPageFilesFromDisk = origLoadDataFromJSONFiles
 		mainLoadConfig = origLoadConfig
 		mainStartWebServer = origStartWebServer
 		mainNewOAuthClient = origNewOAuthClient
@@ -54,7 +54,7 @@ func TestMainStartupAndGracefulShutdown(t *testing.T) {
 	mainLoadUKBoundary = func() {}
 	mainHasUKGeofenceData = func() bool { return true }
 	mainInitEnrichmentTimer = func(context.Context) {}
-	mainLoadDataFromJSONFiles = func() {}
+	mainLoadPageFilesFromDisk = func() {}
 	mainLoadConfig = func() Config {
 		return Config{ClientID: "id", ClientSecret: "secret"}
 	}

@@ -1,3 +1,5 @@
+// OAuthClient calls the Fuel Finder API with a client-credentials token,
+// refreshing it as needed, and counts requests for /api/stats and logs.
 package main
 
 import (
@@ -91,7 +93,7 @@ func getGovAPIStatsSnapshot() (govAPIStatsSnapshot, bool) {
 }
 
 // Constructor
-func NewOAuthClient(tokenURL, clientID, clientSecret, scope string, govAPIEnabled bool) *OAuthClient {
+func newOAuthClient(tokenURL, clientID, clientSecret, scope string, govAPIEnabled bool) *OAuthClient {
 	return &OAuthClient{
 		httpClient:     &http.Client{Timeout: 120 * time.Second},
 		tokenURL:       tokenURL,

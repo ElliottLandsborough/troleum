@@ -1,33 +1,33 @@
 package main
 
 import (
-	"math"
 	"testing"
 )
 
-func TestHaversine(t *testing.T) {
-	if got := haversine(51.5074, -0.1278, 51.5074, -0.1278); got != 0 {
-		t.Fatalf("expected zero distance, got %v", got)
+func TestFlexFloatUnmarshalJSON(t *testing.T) {
+	var number FlexFloat
+	if err := number.UnmarshalJSON([]byte(`12.34`)); err != nil {
+		t.Fatalf("numeric unmarshal failed: %v", err)
+	}
+	if float64(number) != 12.34 {
+		t.Fatalf("expected 12.34, got %v", number)
 	}
 
-	got := haversine(51.5074, -0.1278, 53.4808, -2.2426)
-	if math.Abs(got-262.0) > 10 {
-		t.Fatalf("expected rough London-Manchester distance around 262km, got %v", got)
+	var strNum FlexFloat
+	if err := strNum.UnmarshalJSON([]byte(`"56.78"`)); err != nil {
+		t.Fatalf("string unmarshal failed: %v", err)
 	}
-}
-
-func TestStationsByDistance(t *testing.T) {
-	stationsInput := []Station{
-		{NodeID: "far", Location: Location{Latitude: 55.9533, Longitude: -3.1883}},
-		{NodeID: "near", Location: Location{Latitude: 51.5090, Longitude: -0.12}},
-		{NodeID: "mid", Location: Location{Latitude: 52.4862, Longitude: -1.8904}},
+	if float64(strNum) != 56.78 {
+		t.Fatalf("expected 56.78, got %v", strNum)
 	}
 
-	sorted := StationsByDistance(stationsInput, 51.5074, -0.1278)
-	if len(sorted) != 3 {
-		t.Fatalf("expected 3 sorted stations, got %d", len(sorted))
+	var invalid FlexFloat
+	if err := invalid.UnmarshalJSON([]byte(`"not-a-number"`)); err == nil {
+		t.Fatal("expected error for invalid string float")
 	}
-	if sorted[0].NodeID != "near" || sorted[1].NodeID != "mid" || sorted[2].NodeID != "far" {
-		t.Fatalf("unexpected station order: %s, %s, %s", sorted[0].NodeID, sorted[1].NodeID, sorted[2].NodeID)
+
+	var wrongType FlexFloat
+	if err := wrongType.UnmarshalJSON([]byte(`{"value":1}`)); err == nil {
+		t.Fatal("expected error when value is neither number nor string")
 	}
 }

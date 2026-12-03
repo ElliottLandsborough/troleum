@@ -1,8 +1,10 @@
+// Station records from the stations feed.
 package main
 
 import (
-	"math"
-	"sort"
+	"encoding/json"
+	"fmt"
+	"strconv"
 )
 
 type Station struct {
@@ -35,45 +37,30 @@ type Location struct {
 	Longitude FlexFloat `json:"longitude"`
 }
 
-// haversine returns the distance in kilometres between two lat/lon points.
-func haversine(lat1, lon1, lat2, lon2 float64) float64 {
-	const R = 6371.0 // Earth's radius in km
+// FlexFloat is a custom type that can unmarshal from both string and float64
+type FlexFloat float64
 
-	dLat := (lat2 - lat1) * math.Pi / 180
-	dLon := (lon2 - lon1) * math.Pi / 180
-
-	lat1R := lat1 * math.Pi / 180
-	lat2R := lat2 * math.Pi / 180
-
-	a := math.Sin(dLat/2)*math.Sin(dLat/2) +
-		math.Cos(lat1R)*math.Cos(lat2R)*
-			math.Sin(dLon/2)*math.Sin(dLon/2)
-
-	return R * 2 * math.Atan2(math.Sqrt(a), math.Sqrt(1-a))
-}
-
-func StationsByDistance(stations []Station, lat, lon float64) []Station {
-	type candidate struct {
-		station  Station
-		distance float64
+// UnmarshalJSON implements custom JSON unmarshaling for FlexFloat
+func (f *FlexFloat) UnmarshalJSON(data []byte) error {
+	// Try to unmarshal as a number first
+	var num float64
+	if err := json.Unmarshal(data, &num); err == nil {
+		*f = FlexFloat(num)
+		return nil
 	}
 
-	candidates := make([]candidate, len(stations))
-	for i, s := range stations {
-		candidates[i] = candidate{
-			station:  s,
-			distance: haversine(lat, lon, float64(s.Location.Latitude), float64(s.Location.Longitude)),
-		}
+	// If that fails, try to unmarshal as a string and convert
+	var str string
+	if err := json.Unmarshal(data, &str); err != nil {
+		return err
 	}
 
-	sort.Slice(candidates, func(i, j int) bool {
-		return candidates[i].distance < candidates[j].distance
-	})
-
-	sortedStations := make([]Station, len(candidates))
-	for i, c := range candidates {
-		sortedStations[i] = c.station
+	// Convert string to float64
+	num, err := strconv.ParseFloat(str, 64)
+	if err != nil {
+		return fmt.Errorf("cannot convert %q to float64: %w", str, err)
 	}
 
-	return sortedStations
+	*f = FlexFloat(num)
+	return nil
 }

@@ -11,25 +11,11 @@ WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download
 
-# Copy the rest of the source code
-COPY app/config.go /app/
-COPY app/coordinates.go /app/
-COPY app/debug.go /app/
-COPY app/feed.go /app/
-COPY app/govApi.go /app/
-COPY app/json.go /app/
-COPY app/main.go /app/
-COPY app/memory.go /app/
-COPY app/nodebug.go /app/
-COPY app/prices.go /app/
-COPY app/queue.go /app/
-COPY app/stations.go /app/
-COPY app/stats.go /app/
-COPY app/webHandlers.go /app/
-COPY app/webServer.go /app/
+# Copy the Go source (go build ignores *_test.go)
+COPY app/*.go /app/
 
-# Build the binary (with debug optimizations)
-#RUN go build -x -v -gcflags=all=-d=checkptr=1 -race -tags debug -o troleum-go .
+# Build the binary with extra runtime checks (for debugging)
+#RUN go build -x -v -gcflags=all=-d=checkptr=1 -race -o troleum-go .
 
 # Build the binary with production optimizations
 ARG TARGETOS=linux

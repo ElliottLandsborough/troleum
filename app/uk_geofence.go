@@ -1,3 +1,5 @@
+// UK land boundary check, used to drop or repair station coordinates that
+// are not in the UK (e.g. swapped latitude and longitude).
 package main
 
 import (
@@ -165,7 +167,7 @@ func normalizeUKStationCoordinates(lat, lng float64) (float64, float64, bool) {
 	return 0, 0, false
 }
 
-func sanitizeStationsForUKMapView(input []Station) ([]Station, int, int) {
+func sanitizeStationCoordinates(input []Station) ([]Station, int, int) {
 	sanitized := make([]Station, 0, len(input))
 	fixed := 0
 	dropped := 0

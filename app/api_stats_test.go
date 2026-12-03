@@ -75,13 +75,13 @@ func TestCollectMemoryStats(t *testing.T) {
 	fuelTypesCache = []string{"E10", "E5", "B7"}
 	fuelTypesCacheMutex.Unlock()
 
-	savedStationsPagesMutex.Lock()
-	savedStationsPages[1] = StationPageCache{ResponseCache: ResponseCache{CreatedAt: now.Add(-30 * time.Minute)}}
-	savedStationsPagesMutex.Unlock()
+	stationPageCacheMu.Lock()
+	stationPageCache[1] = cachedStationPage{cachedPageMeta: cachedPageMeta{CreatedAt: now.Add(-30 * time.Minute)}}
+	stationPageCacheMu.Unlock()
 
-	savedPricesPagesMutex.Lock()
-	savedPricesPages[1] = PricePageCache{ResponseCache: ResponseCache{CreatedAt: now.Add(-10 * time.Minute)}}
-	savedPricesPagesMutex.Unlock()
+	pricePageCacheMu.Lock()
+	pricePageCache[1] = cachedPricePage{cachedPageMeta: cachedPageMeta{CreatedAt: now.Add(-10 * time.Minute)}}
+	pricePageCacheMu.Unlock()
 
 	stats := collectMemoryStats(now)
 	if stats.StationsCount != 3 {
@@ -124,7 +124,7 @@ func TestCollectGovAPIStatsAvailable(t *testing.T) {
 	t.Cleanup(func() { setActiveOAuthClient(nil) })
 
 	now := time.Now().UTC().Truncate(time.Second)
-	client := NewOAuthClient("https://example.test/token", "id", "secret", "scope", true)
+	client := newOAuthClient("https://example.test/token", "id", "secret", "scope", true)
 	client.statsMu.Lock()
 	client.statsStartedAt = now.Add(-10 * time.Minute)
 	client.statsTotalRequests = 30
@@ -177,9 +177,9 @@ func TestCollectTimerStatsAndRuntimeStats(t *testing.T) {
 	pricesFeed.maxPagesPerCycle = 17
 	stationsFeed.maxPagesPerCycle = 22
 
-	globalRetryQueue.mu.Lock()
-	globalRetryQueue.requests = []RetryRequest{{PageNum: 9, Feed: stationsFeed}}
-	globalRetryQueue.mu.Unlock()
+	retryQueue.mu.Lock()
+	retryQueue.requests = []RetryRequest{{PageNum: 9, Feed: stationsFeed}}
+	retryQueue.mu.Unlock()
 
 	timerStats := collectTimerStats(now)
 	if !timerStats.Enrichment.IsScheduled {
