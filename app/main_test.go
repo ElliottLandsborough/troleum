@@ -21,17 +21,17 @@ func stubStartup(t *testing.T) {
 
 	startup = startupSteps{
 		signalNotify:           func(c chan<- os.Signal, _ ...os.Signal) { c <- os.Interrupt },
-		loadUKBoundary:         func() {},
+		loadUKBoundary:         func() { /* hasUKGeofenceData says it loaded */ },
 		hasUKGeofenceData:      func() bool { return true },
-		initEnrichmentTimer:    func(context.Context) {},
-		loadPageFilesFromDisk:  func() {},
+		initEnrichmentTimer:    func(context.Context) { /* no hourly rebuild timer in these tests */ },
+		loadPageFilesFromDisk:  func() { /* start with empty stores, not files on disk */ },
 		loadConfig:             func() Config { return Config{ClientID: "id", ClientSecret: "secret"} },
 		startWebServer:         func(context.Context) (*http.Server, error) { return nil, nil },
 		newOAuthClient:         func(string, string, string, string, bool) *OAuthClient { return &OAuthClient{} },
-		startGovAPIStatsLogger: func(context.Context, *OAuthClient, time.Duration) {},
-		runFeed:                func(*feed, context.Context, *OAuthClient, *time.Ticker) {},
-		retryWorker:            func(context.Context, *OAuthClient, *time.Ticker) {},
-		sleep:                  func(time.Duration) {},
+		startGovAPIStatsLogger: func(context.Context, *OAuthClient, time.Duration) { /* no periodic stats logging */ },
+		runFeed:                func(*feed, context.Context, *OAuthClient, *time.Ticker) { /* no fetching */ },
+		retryWorker:            func(context.Context, *OAuthClient, *time.Ticker) { /* no retries */ },
+		sleep:                  func(time.Duration) { /* skip the shutdown grace period */ },
 		logFatal:               func(...any) { t.Fatal("logFatal should not be called in the success path") },
 	}
 }

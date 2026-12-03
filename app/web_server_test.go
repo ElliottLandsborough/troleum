@@ -480,7 +480,8 @@ func (f *failingResponseWriter) Write([]byte) (int, error) {
 	return 0, errors.New("write failed")
 }
 
-func (f *failingResponseWriter) WriteHeader(int) {}
+// WriteHeader ignores the status: only Write's failure matters to the tests.
+func (f *failingResponseWriter) WriteHeader(int) { /* nothing to record */ }
 
 func TestWriteJSON(t *testing.T) {
 	w := httptest.NewRecorder()
