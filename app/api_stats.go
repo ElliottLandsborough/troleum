@@ -6,6 +6,7 @@ import (
 	"net/http"
 	goruntime "runtime"
 	"sort"
+	"sync"
 	"time"
 )
 
@@ -153,55 +154,13 @@ func collectMemoryStats(now time.Time) memoryInfo {
 	fuelTypesCount := len(fuelTypesCache)
 	fuelTypesCacheMutex.Unlock()
 
-	stationPageCacheMu.Lock()
-	cachedStationPagesCount := len(stationPageCache)
-	oldestStationCachedAt := time.Time{}
-	for _, cache := range stationPageCache {
-		if oldestStationCachedAt.IsZero() || cache.CreatedAt.Before(oldestStationCachedAt) {
-			oldestStationCachedAt = cache.CreatedAt
-		}
-	}
-	stationPageCacheMu.Unlock()
+	cachedStationPagesCount, oldestStationCachedAt := pageCacheSizeAndOldest(&stationPageCacheMu, stationPageCache)
+	cachedPricePagesCount, oldestPriceCachedAt := pageCacheSizeAndOldest(&pricePageCacheMu, pricePageCache)
 
-	pricePageCacheMu.Lock()
-	cachedPricePagesCount := len(pricePageCache)
-	oldestPriceCachedAt := time.Time{}
-	for _, cache := range pricePageCache {
-		if oldestPriceCachedAt.IsZero() || cache.CreatedAt.Before(oldestPriceCachedAt) {
-			oldestPriceCachedAt = cache.CreatedAt
-		}
-	}
-	pricePageCacheMu.Unlock()
-
-	oldestStationCachedAge := time.Duration(0)
-	if !oldestStationCachedAt.IsZero() {
-		oldestStationCachedAge = now.Sub(oldestStationCachedAt)
-		if oldestStationCachedAge < 0 {
-			oldestStationCachedAge = 0
-		}
-	}
-
-	oldestPriceCachedAge := time.Duration(0)
-	if !oldestPriceCachedAt.IsZero() {
-		oldestPriceCachedAge = now.Sub(oldestPriceCachedAt)
-		if oldestPriceCachedAge < 0 {
-			oldestPriceCachedAge = 0
-		}
-	}
-
-	oldestCachedAge := time.Duration(0)
-	switch {
-	case oldestStationCachedAt.IsZero() && oldestPriceCachedAt.IsZero():
-		oldestCachedAge = 0
-	case oldestStationCachedAt.IsZero():
-		oldestCachedAge = oldestPriceCachedAge
-	case oldestPriceCachedAt.IsZero():
-		oldestCachedAge = oldestStationCachedAge
-	case oldestStationCachedAt.Before(oldestPriceCachedAt):
-		oldestCachedAge = oldestStationCachedAge
-	default:
-		oldestCachedAge = oldestPriceCachedAge
-	}
+	oldestStationCachedAge := ageSince(oldestStationCachedAt, now)
+	oldestPriceCachedAge := ageSince(oldestPriceCachedAt, now)
+	// The oldest page of either feed; an empty cache has no age (0).
+	oldestCachedAge := max(oldestStationCachedAge, oldestPriceCachedAge)
 
 	return memoryInfo{
 		StationsCount:                     stationsCount,
@@ -218,6 +177,29 @@ func collectMemoryStats(now time.Time) memoryInfo {
 		OldestCachedPageAgeSeconds:        int64(oldestCachedAge.Seconds()),
 		OldestCachedPageAgeHuman:          oldestCachedAge.Round(time.Second).String(),
 	}
+}
+
+// pageCacheSizeAndOldest returns how many pages a page cache holds and when
+// the oldest of them was cached (zero if the cache is empty).
+func pageCacheSizeAndOldest[T interface{ createdAt() time.Time }](mu *sync.Mutex, cache map[int]T) (int, time.Time) {
+	mu.Lock()
+	defer mu.Unlock()
+
+	var oldest time.Time
+	for _, page := range cache {
+		if createdAt := page.createdAt(); oldest.IsZero() || createdAt.Before(oldest) {
+			oldest = createdAt
+		}
+	}
+	return len(cache), oldest
+}
+
+// ageSince is how long ago t was, or 0 if t is zero or in the future.
+func ageSince(t, now time.Time) time.Duration {
+	if t.IsZero() {
+		return 0
+	}
+	return max(now.Sub(t), 0)
 }
 
 func collectGovAPIStats(now time.Time) govAPIInfo {

@@ -86,7 +86,7 @@ var (
 	fuelTypesCacheMutex sync.Mutex
 )
 
-// Update the fuel types cache with the latest unique fuel types from all stations in memory
+// updateFuelTypesCache rebuilds the fuel types cache from the price store.
 func updateFuelTypesCache() {
 	priceStationsMutex.Lock()
 	priceStationsSnapshot := make([]PriceStation, len(priceStations))
@@ -114,7 +114,7 @@ func updateFuelTypesCache() {
 	log.Printf("[CACHE] Updated fuel types cache with %d unique fuel types", fuelTypeCount)
 }
 
-// Get the current list of unique fuel types from the cache
+// getCachedFuelTypes returns a copy of the cached fuel types, sorted.
 func getCachedFuelTypes() []string {
 	fuelTypesCacheMutex.Lock()
 	defer fuelTypesCacheMutex.Unlock()

@@ -54,7 +54,6 @@ var startup = startupSteps{
 	logFatal:                        log.Fatal,
 }
 
-// main is the entry point of the application
 func main() {
 	// Create context that can be cancelled for graceful shutdown
 	ctx, cancel := context.WithCancel(context.Background())

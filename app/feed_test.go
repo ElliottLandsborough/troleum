@@ -439,7 +439,7 @@ func TestFetchPagesReturnCanceledWhenContextCanceled(t *testing.T) {
 
 func TestFetchPagesRequestErrorQueuesRetry(t *testing.T) {
 	originalQueue := retryQueue
-	retryQueue = &RetryQueue{requests: make([]RetryRequest, 0)}
+	retryQueue = &pageRetryQueue{requests: make([]pageRetry, 0)}
 	t.Cleanup(func() { retryQueue = originalQueue })
 
 	rateLimiter := time.NewTicker(1 * time.Millisecond)
@@ -457,7 +457,7 @@ func TestFetchPagesRequestErrorQueuesRetry(t *testing.T) {
 		if len(retryQueue.requests) != 1 {
 			t.Fatalf("expected one queued retry, got %d", len(retryQueue.requests))
 		}
-		if queued := retryQueue.requests[0]; queued.PageNum != 9 || queued.Feed != stationsFeed {
+		if queued := retryQueue.requests[0]; queued.pageNum != 9 || queued.feed != stationsFeed {
 			t.Fatalf("unexpected queued request: %+v", queued)
 		}
 	})
@@ -474,7 +474,7 @@ func TestFetchPagesRequestErrorQueuesRetry(t *testing.T) {
 		if len(retryQueue.requests) != 1 {
 			t.Fatalf("expected one queued retry, got %d", len(retryQueue.requests))
 		}
-		if queued := retryQueue.requests[0]; queued.PageNum != 10 || queued.Feed != pricesFeed {
+		if queued := retryQueue.requests[0]; queued.pageNum != 10 || queued.feed != pricesFeed {
 			t.Fatalf("unexpected queued request: %+v", queued)
 		}
 	})
@@ -482,7 +482,7 @@ func TestFetchPagesRequestErrorQueuesRetry(t *testing.T) {
 
 func TestFetchStationsPageStatusAndQueueBehavior(t *testing.T) {
 	originalQueue := retryQueue
-	retryQueue = &RetryQueue{requests: make([]RetryRequest, 0)}
+	retryQueue = &pageRetryQueue{requests: make([]pageRetry, 0)}
 	t.Cleanup(func() { retryQueue = originalQueue })
 
 	rateLimiter := time.NewTicker(1 * time.Millisecond)
@@ -525,7 +525,7 @@ func TestFetchStationsPageStatusAndQueueBehavior(t *testing.T) {
 
 func TestFetchStationsPageBodyAndNodeIDBehavior(t *testing.T) {
 	originalQueue := retryQueue
-	retryQueue = &RetryQueue{requests: make([]RetryRequest, 0)}
+	retryQueue = &pageRetryQueue{requests: make([]pageRetry, 0)}
 	t.Cleanup(func() { retryQueue = originalQueue })
 
 	withTempWorkingDir(t)
@@ -570,7 +570,7 @@ func TestFetchStationsPageBodyAndNodeIDBehavior(t *testing.T) {
 
 func TestFetchPricesPageStatusAndBodyBehavior(t *testing.T) {
 	originalQueue := retryQueue
-	retryQueue = &RetryQueue{requests: make([]RetryRequest, 0)}
+	retryQueue = &pageRetryQueue{requests: make([]pageRetry, 0)}
 	t.Cleanup(func() { retryQueue = originalQueue })
 
 	withTempWorkingDir(t)
@@ -676,7 +676,7 @@ func TestFetchPageLastPageDetection(t *testing.T) {
 
 func TestFetchStationsPageDoesNotWrite500DumpFile(t *testing.T) {
 	originalQueue := retryQueue
-	retryQueue = &RetryQueue{requests: make([]RetryRequest, 0)}
+	retryQueue = &pageRetryQueue{requests: make([]pageRetry, 0)}
 	t.Cleanup(func() { retryQueue = originalQueue })
 
 	withTempWorkingDir(t)
@@ -706,7 +706,7 @@ func TestFetchStationsPageDoesNotWrite500DumpFile(t *testing.T) {
 
 func TestFetchPricesPageDoesNotWrite500DumpFile(t *testing.T) {
 	originalQueue := retryQueue
-	retryQueue = &RetryQueue{requests: make([]RetryRequest, 0)}
+	retryQueue = &pageRetryQueue{requests: make([]pageRetry, 0)}
 	t.Cleanup(func() { retryQueue = originalQueue })
 
 	withTempWorkingDir(t)
@@ -761,7 +761,7 @@ func TestFeedRunBacksOffOnRejectedCredentials(t *testing.T) {
 func TestHandleErrorStatusRejectedCredentials(t *testing.T) {
 	originalQueue := retryQueue
 	t.Cleanup(func() { retryQueue = originalQueue })
-	retryQueue = &RetryQueue{}
+	retryQueue = &pageRetryQueue{}
 
 	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
 		resp := &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("denied"))}
@@ -779,7 +779,7 @@ func TestHandleErrorStatusRejectedCredentials(t *testing.T) {
 func TestHandleErrorStatusLogsShortPreviewOfLargeBody(t *testing.T) {
 	originalQueue := retryQueue
 	t.Cleanup(func() { retryQueue = originalQueue })
-	retryQueue = &RetryQueue{}
+	retryQueue = &pageRetryQueue{}
 
 	var logs syncBuffer
 	originalOut := log.Writer()
@@ -818,7 +818,7 @@ func TestFetchPageSkipsUndecodablePage(t *testing.T) {
 	t.Cleanup(resetGlobalMemoryStateForTest)
 	withTempWorkingDir(t)
 	originalQueue := retryQueue
-	retryQueue = &RetryQueue{}
+	retryQueue = &pageRetryQueue{}
 	t.Cleanup(func() { retryQueue = originalQueue })
 
 	if _, err := writePageFile(testPricePageJSON, 1, "prices"); err != nil {

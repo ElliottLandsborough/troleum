@@ -4,6 +4,7 @@ package main
 
 import (
 	"math"
+	"slices"
 	"sort"
 )
 
@@ -153,25 +154,19 @@ func selectStationsForBoundingBox(stations []Station, n int, minLat, minLng, max
 	return selected
 }
 
-// return a list of stations that have the specified fuel type available, by checking the fuel types of each station in memory
+// filterStationsByFuelType returns the stations that sell fuelType, or all
+// of them if fuelType is "".
 func filterStationsByFuelType(stations []Station, fuelType string) []Station {
 	if fuelType == "" {
 		return stations
 	}
 
-	filtered := make([]Station, 0, 100) // Adjust 100 to a better estimate if available
+	filtered := make([]Station, 0, len(stations))
 	for _, station := range stations {
-		// a station has a slice of strings called FuelTypes.
-		// if any of the strings in that slice match the fuelType parameter,
-		// include that station in the filtered results
-		for _, ft := range station.FuelTypes {
-			if ft == fuelType {
-				filtered = append(filtered, station)
-				break
-			}
+		if slices.Contains(station.FuelTypes, fuelType) {
+			filtered = append(filtered, station)
 		}
 	}
-
 	return filtered
 }
 

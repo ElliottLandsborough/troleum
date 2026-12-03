@@ -15,7 +15,8 @@ import (
 	"time"
 )
 
-// Handler to serve the root index page
+// rootHandler serves index.html at / and the 404 page for any other path
+// no other route matches.
 func rootHandler(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		serveNotFoundPage(w, r)
@@ -260,7 +261,7 @@ func startWebServer(ctx context.Context) (*http.Server, error) {
 }
 
 // writeJSON writes data as a compact JSON response.
-func writeJSON(w http.ResponseWriter, data interface{}) error {
+func writeJSON(w http.ResponseWriter, data any) error {
 	w.Header().Set("Content-Type", "application/json")
 
 	jsonData, err := json.Marshal(data)

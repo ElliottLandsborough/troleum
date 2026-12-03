@@ -20,7 +20,7 @@ func loadConfig() Config {
 	return Config{
 		ClientID:         mustEnv("OAUTH_CLIENT_ID"),
 		ClientSecret:     mustEnv("OAUTH_CLIENT_SECRET"),
-		GovAPIEnabled:    parseBoolEnv(mustEnv("GOVAPI_ENABLED")),
+		GovAPIEnabled:    parseBoolEnv("GOVAPI_ENABLED", mustEnv("GOVAPI_ENABLED")),
 		PageFilesEnabled: optionalBoolEnv("PAGE_FILES_ENABLED", true),
 	}
 }
@@ -31,10 +31,10 @@ func optionalBoolEnv(key string, def bool) bool {
 	if strings.TrimSpace(val) == "" {
 		return def
 	}
-	return parseBoolEnv(val)
+	return parseBoolEnv(key, val)
 }
 
-// mustEnv ensures an environment variable is set
+// mustEnv returns an environment variable, exiting if it is unset or empty.
 func mustEnv(key string) string {
 	val := os.Getenv(key)
 	if val == "" {
@@ -43,17 +43,18 @@ func mustEnv(key string) string {
 	return val
 }
 
-// parseBoolEnv parses a string as a bool (1, true, yes, on = true; 0, false, no, off = false).
-// Surrounding whitespace is ignored, including a trailing \r from an env file
-// saved with Windows line endings.
-func parseBoolEnv(val string) bool {
+// parseBoolEnv parses the value of env var key as a bool (1, true, yes, on =
+// true; 0, false, no, off = false), exiting with an error naming key if it is
+// anything else. Surrounding whitespace is ignored, including a trailing \r
+// from an env file saved with Windows line endings.
+func parseBoolEnv(key, val string) bool {
 	switch strings.ToLower(strings.TrimSpace(val)) {
 	case "1", "true", "yes", "on":
 		return true
 	case "0", "false", "no", "off":
 		return false
 	default:
-		log.Fatalf("invalid boolean value for env var: %q", val)
+		log.Fatalf("invalid boolean value for env var %s: %q (use 1/0, true/false, yes/no or on/off)", key, val)
 		return false
 	}
 }

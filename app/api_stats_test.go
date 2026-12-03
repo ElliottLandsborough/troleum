@@ -177,7 +177,7 @@ func TestCollectTimerStatsAndRuntimeStats(t *testing.T) {
 	stationsFeed.maxPagesPerCycle = 22
 
 	retryQueue.mu.Lock()
-	retryQueue.requests = []RetryRequest{{PageNum: 9, Feed: stationsFeed}}
+	retryQueue.requests = []pageRetry{{pageNum: 9, feed: stationsFeed}}
 	retryQueue.mu.Unlock()
 
 	timerStats := collectTimerStats(now)

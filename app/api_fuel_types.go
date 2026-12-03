@@ -3,7 +3,7 @@ package main
 
 import "net/http"
 
-type FuelTypesResponse struct {
+type fuelTypesResponse struct {
 	Code int      `json:"code"`
 	Data []string `json:"data,omitempty"`
 }
@@ -11,7 +11,7 @@ type FuelTypesResponse struct {
 func fuelTypesAPIHandler(w http.ResponseWriter, r *http.Request) {
 	fuelTypes := getCachedFuelTypes()
 
-	response := FuelTypesResponse{
+	response := fuelTypesResponse{
 		Code: 200,
 		Data: fuelTypes,
 	}

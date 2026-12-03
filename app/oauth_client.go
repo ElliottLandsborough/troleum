@@ -16,16 +16,16 @@ import (
 	"time"
 )
 
-type TokenData struct {
+type tokenData struct {
 	AccessToken  string `json:"access_token"`
 	TokenType    string `json:"token_type"`
 	ExpiresIn    int    `json:"expires_in"`
 	RefreshToken string `json:"refresh_token"`
 }
 
-type TokenEnvelope struct {
+type tokenResponse struct {
 	Success bool      `json:"success"`
-	Data    TokenData `json:"data"`
+	Data    tokenData `json:"data"`
 	Message string    `json:"message"`
 }
 
@@ -36,7 +36,7 @@ type OAuthClient struct {
 	clientSecret string
 	scope        string
 
-	token     *TokenData
+	token     *tokenData
 	expiresAt time.Time
 	// refreshWindow is how long before expiresAt the token is renewed. Zero
 	// means tokenEarlyRefreshWindow.
@@ -116,7 +116,8 @@ func getGovAPIStatsSnapshot() (govAPIStatsSnapshot, bool) {
 	return client.snapshotGovAPIStats(), true
 }
 
-// Constructor
+// newOAuthClient returns a client for the gov API. With govAPIEnabled false
+// every request fails without touching the network.
 func newOAuthClient(tokenURL, clientID, clientSecret, scope string, govAPIEnabled bool) *OAuthClient {
 	return &OAuthClient{
 		httpClient:     &http.Client{Timeout: 120 * time.Second},
@@ -255,7 +256,8 @@ func startGovAPIStatsLogger(ctx context.Context, client *OAuthClient, interval t
 	}()
 }
 
-// Public API call helper (auto-refreshes)
+// Do sends req with a valid access token, getting or renewing the token as
+// needed. On a 401 it renews the token and retries once.
 func (c *OAuthClient) Do(req *http.Request) (*http.Response, error) {
 	if !c.govAPIEnabled {
 		log.Printf("[GOVAPI] Skipping API call to %s %s because GOVAPI_ENABLED is false or unset", req.Method, req.URL.String())
@@ -444,7 +446,7 @@ func (c *OAuthClient) requestToken(ctx context.Context, form url.Values) error {
 		return fmt.Errorf("token request failed: %s", bodyPreview(body))
 	}
 
-	var envelope TokenEnvelope
+	var envelope tokenResponse
 	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
 		log.Printf("[AUTH] Failed to decode token response JSON (grant_type=%s): %v", grantType, err)
 		return err

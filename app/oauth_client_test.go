@@ -49,7 +49,7 @@ func TestOAuthClientDoUsesCachedToken(t *testing.T) {
 
 	client := newOAuthClient("https://example.test/token", "id", "secret", "scope", true)
 	client.httpClient = srv.Client()
-	client.token = &TokenData{AccessToken: "cached-token"}
+	client.token = &tokenData{AccessToken: "cached-token"}
 	client.expiresAt = time.Now().Add(2 * time.Hour)
 
 	req, err := http.NewRequest(http.MethodGet, srv.URL, nil)
@@ -164,7 +164,7 @@ func TestGetValidTokenRefreshAndFallback(t *testing.T) {
 		defer srv.Close()
 
 		client := newOAuthClient(srv.URL, "id", "secret", "scope", true)
-		client.token = &TokenData{AccessToken: "old", RefreshToken: "r1"}
+		client.token = &tokenData{AccessToken: "old", RefreshToken: "r1"}
 		client.expiresAt = time.Now().Add(-1 * time.Minute)
 
 		tok, err := client.getValidToken(context.Background(), false)
@@ -196,7 +196,7 @@ func TestGetValidTokenRefreshAndFallback(t *testing.T) {
 		defer srv.Close()
 
 		client := newOAuthClient(srv.URL, "id", "secret", "scope", true)
-		client.token = &TokenData{AccessToken: "old", RefreshToken: "r1"}
+		client.token = &tokenData{AccessToken: "old", RefreshToken: "r1"}
 		client.expiresAt = time.Now().Add(-1 * time.Minute)
 
 		tok, err := client.getValidToken(context.Background(), false)
@@ -305,7 +305,7 @@ func TestOAuthClientDoRetriesOnUnauthorized(t *testing.T) {
 
 	client := newOAuthClient(srv.URL+"/token", "id", "secret", "scope", true)
 	client.httpClient = srv.Client()
-	client.token = &TokenData{AccessToken: "old-token", RefreshToken: "r1"}
+	client.token = &tokenData{AccessToken: "old-token", RefreshToken: "r1"}
 	client.expiresAt = time.Now().Add(time.Hour)
 
 	req, err := http.NewRequest(http.MethodGet, srv.URL+"/resource", nil)
@@ -347,7 +347,7 @@ func TestOAuthClientDoReturnsErrorWhenForcedRefreshFails(t *testing.T) {
 
 	client := newOAuthClient(srv.URL+"/token", "id", "secret", "scope", true)
 	client.httpClient = srv.Client()
-	client.token = &TokenData{AccessToken: "old-token", RefreshToken: "r1"}
+	client.token = &tokenData{AccessToken: "old-token", RefreshToken: "r1"}
 	client.expiresAt = time.Now().Add(time.Hour)
 
 	req, err := http.NewRequest(http.MethodGet, srv.URL+"/resource", nil)
@@ -388,7 +388,7 @@ func TestOAuthClientDoReturnsRetryUnauthorizedResponse(t *testing.T) {
 
 	client := newOAuthClient(srv.URL+"/token", "id", "secret", "scope", true)
 	client.httpClient = srv.Client()
-	client.token = &TokenData{AccessToken: "old-token", RefreshToken: "r1"}
+	client.token = &tokenData{AccessToken: "old-token", RefreshToken: "r1"}
 	client.expiresAt = time.Now().Add(time.Hour)
 
 	req, err := http.NewRequest(http.MethodGet, srv.URL+"/resource", nil)
@@ -436,7 +436,7 @@ func TestOAuthClientDoReturnsErrorWhenRetryRequestFails(t *testing.T) {
 		}
 	}))
 	client.tokenURL = "https://example.test/token"
-	client.token = &TokenData{AccessToken: "old-token", RefreshToken: "r1"}
+	client.token = &tokenData{AccessToken: "old-token", RefreshToken: "r1"}
 	client.expiresAt = time.Now().Add(time.Hour)
 
 	req, err := http.NewRequest(http.MethodGet, "https://example.test/resource", nil)
@@ -633,7 +633,7 @@ func TestRejectedRefreshTokenIsDiscarded(t *testing.T) {
 	defer srv.Close()
 
 	client := newOAuthClient(srv.URL, "id", "secret", "scope", true)
-	client.token = &TokenData{AccessToken: "old", RefreshToken: "r1"}
+	client.token = &tokenData{AccessToken: "old", RefreshToken: "r1"}
 	client.expiresAt = time.Now().Add(-time.Minute)
 
 	_, _ = client.getValidToken(context.Background(), false)
@@ -659,7 +659,7 @@ func TestOAuthClientDoDoesNotRefreshTokenOn403(t *testing.T) {
 	defer srv.Close()
 
 	client := newOAuthClient(srv.URL+"/token", "id", "secret", "scope", true)
-	client.token = &TokenData{AccessToken: "tok"}
+	client.token = &tokenData{AccessToken: "tok"}
 	client.expiresAt = time.Now().Add(time.Hour)
 
 	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/resource", nil)
@@ -763,7 +763,7 @@ func TestRequestTokenRejectsMissingAccessToken(t *testing.T) {
 	defer srv.Close()
 
 	client := newOAuthClient(srv.URL, "id", "secret", "scope", true)
-	client.token = &TokenData{AccessToken: "previous"}
+	client.token = &tokenData{AccessToken: "previous"}
 
 	if err := client.requestToken(context.Background(), url.Values{"grant_type": {"client_credentials"}}); err == nil {
 		t.Fatal("expected an error for a token response without access_token")
@@ -782,7 +782,7 @@ func TestRefreshResponseWithoutRefreshTokenKeepsCurrentOne(t *testing.T) {
 	defer srv.Close()
 
 	client := newOAuthClient(srv.URL, "id", "secret", "scope", true)
-	client.token = &TokenData{AccessToken: "old-access", RefreshToken: "r1"}
+	client.token = &tokenData{AccessToken: "old-access", RefreshToken: "r1"}
 
 	if err := client.refreshToken(context.Background()); err != nil {
 		t.Fatalf("refreshToken: %v", err)

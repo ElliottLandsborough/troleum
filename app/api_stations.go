@@ -28,11 +28,10 @@ const (
 	maxLongitude = 180.0
 )
 
-// APIResponse is the common JSON envelope for API responses.
-type APIResponse struct {
-	Code int `json:"code"`
-	//Message string      `json:"message"`
-	Data interface{} `json:"data,omitempty"`
+// stationsResponse is the /api/stations response body.
+type stationsResponse struct {
+	Code int              `json:"code"`
+	Data []BrowserStation `json:"data"` // never nil, so an empty result is "data":[]
 }
 
 // validateQueryParameters checks that query parameters don't exceed reasonable size limits
@@ -55,25 +54,19 @@ func validateQueryParameters(r *http.Request) error {
 	return nil
 }
 
-// isValidLatitude checks if a float64 is a valid latitude value
-func isValidLatitude(lat float64) bool {
-	if math.IsNaN(lat) || math.IsInf(lat, 0) {
-		return false
-	}
-	return lat >= minLatitude && lat <= maxLatitude
-}
-
-// isValidLongitude checks if a float64 is a valid longitude value
-func isValidLongitude(lng float64) bool {
-	if math.IsNaN(lng) || math.IsInf(lng, 0) {
-		return false
-	}
-	return lng >= minLongitude && lng <= maxLongitude
-}
-
-// isFiniteNumber checks if a float64 is finite (not NaN and not Infinity)
+// isFiniteNumber reports whether f is neither NaN nor infinite.
 func isFiniteNumber(f float64) bool {
 	return !math.IsNaN(f) && !math.IsInf(f, 0)
+}
+
+// isValidLatitude reports whether lat is a finite latitude in [-90, 90].
+func isValidLatitude(lat float64) bool {
+	return isFiniteNumber(lat) && lat >= minLatitude && lat <= maxLatitude
+}
+
+// isValidLongitude reports whether lng is a finite longitude in [-180, 180].
+func isValidLongitude(lng float64) bool {
+	return isFiniteNumber(lng) && lng >= minLongitude && lng <= maxLongitude
 }
 
 // validateBboxRange checks that a bounding box has valid ranges
@@ -119,7 +112,8 @@ var latLngPattern = regexp.MustCompile(`^-?\d+(\.\d+)?$`)
 
 const maxStationsPerResponse = 100
 
-// http://0.0.0.0:8080/stations?fuel_type=E10&lat=53.483959&lng=-2.244644
+// stationsAPIHandler serves /api/stations, e.g.
+// /api/stations?fuel_type=E10&lat=53.483959&lng=-2.244644
 func stationsAPIHandler(w http.ResponseWriter, r *http.Request) {
 	q, badRequest := parseStationsQuery(r)
 	if badRequest != "" {
@@ -127,7 +121,7 @@ func stationsAPIHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	response := APIResponse{
+	response := stationsResponse{
 		Code: 200,
 		Data: toBrowserStations(selectStations(q)),
 	}

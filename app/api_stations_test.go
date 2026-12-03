@@ -441,17 +441,13 @@ func TestStationsAPIHandlerLimitsTo100WithoutBbox(t *testing.T) {
 		t.Fatalf("expected 200, got %d", w.Code)
 	}
 
-	var resp APIResponse
+	var resp stationsResponse
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("failed to decode response: %v", err)
 	}
 
-	entries, ok := resp.Data.([]any)
-	if !ok {
-		t.Fatalf("expected response data slice, got %T", resp.Data)
-	}
-	if len(entries) != 100 {
-		t.Fatalf("expected 100 stations returned, got %d", len(entries))
+	if len(resp.Data) != 100 {
+		t.Fatalf("expected 100 stations returned, got %d", len(resp.Data))
 	}
 }
 
@@ -484,17 +480,13 @@ func TestStationsAPIHandlerLimitsTo100WithBbox(t *testing.T) {
 		t.Fatalf("expected 200, got %d", w.Code)
 	}
 
-	var resp APIResponse
+	var resp stationsResponse
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("failed to decode response: %v", err)
 	}
 
-	entries, ok := resp.Data.([]any)
-	if !ok {
-		t.Fatalf("expected response data slice, got %T", resp.Data)
-	}
-	if len(entries) != 100 {
-		t.Fatalf("expected 100 stations returned, got %d", len(entries))
+	if len(resp.Data) != 100 {
+		t.Fatalf("expected 100 stations returned, got %d", len(resp.Data))
 	}
 }
 
@@ -538,5 +530,18 @@ func TestStationsAPIHandlerDoesNotLogUnvalidatedInput(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), "forged") {
 		t.Fatalf("unvalidated input reached the log:\n%s", logs.String())
+	}
+}
+
+// An empty result is "data":[], as it was when Data was an interface{}.
+func TestStationsAPIHandlerEmptyResultHasEmptyDataArray(t *testing.T) {
+	resetGlobalMemoryStateForTest()
+	t.Cleanup(resetGlobalMemoryStateForTest)
+
+	rec := httptest.NewRecorder()
+	stationsAPIHandler(rec, httptest.NewRequest(http.MethodGet, "/api/stations", nil))
+
+	if got, want := strings.TrimSpace(rec.Body.String()), `{"code":200,"data":[]}`; got != want {
+		t.Fatalf("expected %s, got %s", want, got)
 	}
 }

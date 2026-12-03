@@ -124,7 +124,7 @@ func runOnePricesCycle(t *testing.T, api *fakeGovAPI, withCachedToken bool) loop
 	client := newOAuthClient("https://example.test/token", "id", "secret", "scope", true)
 	client.httpClient = &http.Client{Transport: api}
 	if withCachedToken {
-		client.token = &TokenData{AccessToken: "cached"}
+		client.token = &tokenData{AccessToken: "cached"}
 		client.expiresAt = time.Now().Add(2 * time.Hour)
 	}
 

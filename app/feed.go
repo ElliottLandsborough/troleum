@@ -38,14 +38,16 @@ const (
 	pricesMaxFailureBackoff   = 15 * time.Minute
 )
 
-type pageFetchResult int
-
 const (
 	// The most pages a cycle will ever fetch. Also the cap until a 404 teaches
 	// the feed how many pages there really are.
 	defaultMaxPagesPerCycle = 200
-	learnedMaxPagesBuffer   = 3
+	// How far past the last page (learned from a 404) a cycle may go.
+	learnedMaxPagesBuffer = 3
 )
+
+// pageFetchResult is what fetching one page means for the cycle.
+type pageFetchResult int
 
 const (
 	pageFetchContinue   pageFetchResult = iota // page had data and was stored: go to the next page
@@ -405,36 +407,43 @@ func (f *feed) fetchPageFromAPI(ctx context.Context, client *OAuthClient, pageNu
 		retryQueue.add(pageNum, f)
 		return pageFetchRetryLater
 	}
-	bodyString := string(body)
 
-	// A 200 without any node_id is treated as a transient anomaly rather than
-	// the last page, so it does not shrink the learned page cap.
-	nodeIDCount := strings.Count(bodyString, "node_id")
-	if nodeIDCount == 0 {
-		f.logf("Page %d contains no node_id occurrences in a 200 response, skipping page without terminal-page learning", pageNum)
+	// An unusable 200 is skipped rather than treated as the last page, so it
+	// does not shrink the learned page cap.
+	if !f.storePageBody(f.logf, pageNum, string(body)) {
 		return pageFetchSkipPage
 	}
-	f.logf("Page %d contains %d node_id occurrences", pageNum, nodeIDCount)
-
-	// A body can mention node_id without being a valid page (e.g. an error
-	// message). Such a page is skipped: it must not replace the good copy on
-	// disk or count as data.
-	if !f.pages.save(pageNum, bodyString, nodeIDCount) {
-		f.logf("Page %d did not decode as a %s page, skipping it without saving", pageNum, f.name)
-		return pageFetchSkipPage
-	}
-
-	// Save the page to JSON so startup can reload cached responses into memory.
-	if !pageFilesEnabled {
-		return pageFetchContinue
-	}
-	if filePath, err := writePageFile(bodyString, pageNum, f.name); err != nil {
-		f.logf("Error saving JSON file for page %d: %v", pageNum, err)
-	} else {
-		f.logf("Saved page %d to file: %s", pageNum, filepath.Base(filePath))
-	}
-
 	return pageFetchContinue
+}
+
+// storePageBody stores a page the API returned with a 200: in memory, and on
+// disk if page files are enabled. It reports false, storing nothing, if the
+// body has no records (no node_id at all, or it does not decode, e.g. an
+// error message that mentions node_id), so such a body never replaces a good
+// copy of the page. A failed disk write is only logged: the page is already
+// in memory, and fetching it again would not fix the disk.
+func (f *feed) storePageBody(logf func(format string, args ...any), pageNum int, body string) bool {
+	nodeIDCount := strings.Count(body, "node_id")
+	if nodeIDCount == 0 {
+		logf("Page %d contains no node_id occurrences in a 200 response, not storing it", pageNum)
+		return false
+	}
+	logf("Page %d contains %d node_id occurrences", pageNum, nodeIDCount)
+
+	if !f.pages.save(pageNum, body, nodeIDCount) {
+		logf("Page %d did not decode as a %s page, not storing it", pageNum, f.name)
+		return false
+	}
+
+	if !pageFilesEnabled {
+		return true
+	}
+	if filePath, err := writePageFile(body, pageNum, f.name); err != nil {
+		logf("Error saving JSON file for page %d: %v", pageNum, err)
+	} else {
+		logf("Saved page %d to file: %s", pageNum, filepath.Base(filePath))
+	}
+	return true
 }
 
 func (f *feed) handleErrorStatus(resp *http.Response, pageNum int) pageFetchResult {
@@ -518,31 +527,10 @@ func (f *feed) retryPageFromAPI(ctx context.Context, client *OAuthClient, pageNu
 		logf("Error reading response body for page %d: %v", pageNum, err)
 		return false
 	}
-	bodyString := string(body)
 
-	// Like the main fetch path, a page without any node_id is not stored, so
-	// it cannot overwrite a good cached copy on disk.
-	nodeIDCount := strings.Count(bodyString, "node_id")
-	if nodeIDCount == 0 {
-		logf("Page %d contains no node_id occurrences, dropping retry without saving", pageNum)
-		return true
-	}
-	logf("Page %d contains %d node_id occurrences", pageNum, nodeIDCount)
-	if !f.pages.save(pageNum, bodyString, nodeIDCount) {
-		logf("Page %d did not decode as a %s page, dropping retry without saving", pageNum, f.name)
-		return true
-	}
-	if !pageFilesEnabled {
-		return true
-	}
-
-	// The page is already in memory, so a failed disk write is only logged,
-	// as on the main fetch path: fetching it again would not fix the disk.
-	if filePath, err := writePageFile(bodyString, pageNum, f.name); err != nil {
-		logf("Error saving JSON file for page %d: %v", pageNum, err)
-	} else {
-		logf("Saved page %d to file: %s", pageNum, filepath.Base(filePath))
-	}
+	// Stored or not, the retry is done: an unusable 200 will not get better
+	// by asking again, and a stored page needs nothing more.
+	f.storePageBody(logf, pageNum, string(body))
 	return true
 }
 
@@ -579,8 +567,6 @@ func parseRetryAfter(header string, now time.Time) time.Duration {
 	return 0
 }
 
-// isMaintenancePage reports whether body looks like the GOV.UK HTML
-// maintenance page rather than a JSON API response.
 // maxLoggedBodyBytes is how much of an unexpected response body goes into a
 // log line or error message.
 const maxLoggedBodyBytes = 500
@@ -595,6 +581,8 @@ func bodyPreview(body []byte) string {
 	return strings.ToValidUTF8(s[:maxLoggedBodyBytes], "") + fmt.Sprintf("... (%d bytes)", len(s))
 }
 
+// isMaintenancePage reports whether body looks like the GOV.UK HTML
+// maintenance page rather than a JSON API response.
 func isMaintenancePage(body []byte) bool {
 	bodyString := strings.TrimSpace(string(body))
 	if bodyString == "" {

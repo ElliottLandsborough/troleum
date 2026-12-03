@@ -18,7 +18,8 @@ var (
 	enrichmentTimerMutex sync.Mutex
 )
 
-// Reset the enrichment timer with a new duration, ensuring thread safety
+// resetEnrichmentTimerLocked restarts the enrichment timer to fire after d.
+// enrichmentTimerMutex must be held.
 func resetEnrichmentTimerLocked(d time.Duration) {
 	if enrichmentTimer == nil {
 		enrichmentNextRunAt = time.Time{}
@@ -45,7 +46,8 @@ func getEnrichmentTimerSnapshot() (bool, time.Time) {
 	return true, enrichmentNextRunAt
 }
 
-// InitEnrichmentTimer initializes the enrichment timer that triggers loading data from cached responses
+// initEnrichmentTimer starts the timer that runs runEnrichment every
+// enrichmentInterval, until ctx is canceled.
 func initEnrichmentTimer(ctx context.Context) {
 	enrichmentTimer = time.NewTimer(enrichmentInterval)
 	enrichmentNextRunAt = time.Now().Add(enrichmentInterval)
@@ -69,7 +71,8 @@ func initEnrichmentTimer(ctx context.Context) {
 	}()
 }
 
-// Call this manually OR let the timer call it automatically
+// runEnrichment rebuilds the stores from the page cache and restarts the
+// timer, so the next run is a full enrichmentInterval after this one.
 func runEnrichment() {
 	enrichmentTimerMutex.Lock()
 	defer enrichmentTimerMutex.Unlock()

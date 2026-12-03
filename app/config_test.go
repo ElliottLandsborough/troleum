@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 )
 
@@ -44,7 +45,7 @@ func TestParseBoolEnv(t *testing.T) {
 		" 1 ": true, "1\r": true, "0\r\n": false, "\ttrue": true,
 	}
 	for input, want := range tests {
-		if got := parseBoolEnv(input); got != want {
+		if got := parseBoolEnv("TEST_FLAG", input); got != want {
 			t.Fatalf("parseBoolEnv(%q) = %v, want %v", input, got, want)
 		}
 	}
@@ -52,15 +53,18 @@ func TestParseBoolEnv(t *testing.T) {
 
 func TestParseBoolEnvInvalidFatal(t *testing.T) {
 	if os.Getenv("GO_WANT_HELPER_PROCESS") == "1" {
-		_ = parseBoolEnv("maybe")
+		_ = parseBoolEnv("TEST_FLAG", "maybe")
 		return
 	}
 
 	cmd := exec.Command(os.Args[0], "-test.run=TestParseBoolEnvInvalidFatal")
 	cmd.Env = append(os.Environ(), "GO_WANT_HELPER_PROCESS=1")
-	err := cmd.Run()
+	output, err := cmd.CombinedOutput()
 	if _, ok := err.(*exec.ExitError); !ok {
 		t.Fatalf("expected the process to exit with an error, got %v", err)
+	}
+	if !strings.Contains(string(output), "TEST_FLAG") {
+		t.Fatalf("expected the error to name the env var, got:\n%s", output)
 	}
 }
 
