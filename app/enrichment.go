@@ -99,7 +99,7 @@ func reloadFromCachedPage(pageNum int, requestType RequestType) {
 		}
 
 		log.Printf("[ENRICH] Loading data from cached response for page %d of type %s", pageNum, requestType)
-		mergeNewStations(cache.Stations)
+		mergeStations(cache.Stations)
 		mergeStationLocations(cache.Stations)
 	case RequestTypePricesPage:
 		var cache cachedPricePage

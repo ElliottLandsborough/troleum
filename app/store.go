@@ -31,17 +31,30 @@ var (
 	stationLocationsMutex sync.Mutex
 )
 
-// mergeNewStations adds stations that are not already in memory. Existing
-// stations are left as they are.
-func mergeNewStations(newStations []Station) {
+// mergeStations upserts stations by NodeID so newer API data (name,
+// address, fuel types, coordinates) replaces stale entries. Existing
+// stations keep their position in the slice.
+func mergeStations(newStations []Station) {
 	stationsMutex.Lock()
 	defer stationsMutex.Unlock()
 
+	inserted := 0
+	updated := 0
+
 	for _, station := range newStations {
-		if _, exists := stationsIndex[station.NodeID]; !exists {
-			stationsIndex[station.NodeID] = len(stations)
-			stations = append(stations, station)
+		if existingIdx, exists := stationsIndex[station.NodeID]; exists {
+			stations[existingIdx] = station
+			updated++
+			continue
 		}
+
+		stationsIndex[station.NodeID] = len(stations)
+		stations = append(stations, station)
+		inserted++
+	}
+
+	if inserted > 0 || updated > 0 {
+		log.Printf("[ENRICH] Upserted stations: inserted=%d updated=%d", inserted, updated)
 	}
 }
 
@@ -70,7 +83,8 @@ func mergePriceStations(newPriceStations []PriceStation) {
 	}
 }
 
-// Generic function that takes a slice of nodeIDs and removes any stations from the global stations slice and index that are not in the provided slice of nodeIDs
+// removeMissingNodeIDs removes stations, prices and locations whose node ID is
+// not in nodeIDs.
 func removeMissingNodeIDs(nodeIDs []string) {
 	nodeIDSet := make(map[string]struct{}, len(nodeIDs))
 	for _, nodeID := range nodeIDs {
@@ -161,16 +175,15 @@ func removeStationLocationsNotInSet(nodeIDSet map[string]struct{}) {
 	stationLocations = newStationLocations
 }
 
-// Merges station locations from newStations into the stationLocations map
+// mergeStationLocations upserts each station's coordinates into
+// stationLocations.
 func mergeStationLocations(newStations []Station) {
 	stationLocationsMutex.Lock()
 	defer stationLocationsMutex.Unlock()
 	for _, newStation := range newStations {
-		if _, exists := stationLocations[newStation.NodeID]; !exists {
-			stationLocations[newStation.NodeID] = LatLon{
-				Lat: float64(newStation.Location.Latitude),
-				Lon: float64(newStation.Location.Longitude),
-			}
+		stationLocations[newStation.NodeID] = LatLon{
+			Lat: float64(newStation.Location.Latitude),
+			Lon: float64(newStation.Location.Longitude),
 		}
 	}
 }

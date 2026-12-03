@@ -74,7 +74,7 @@ func storePageInMemory(pageNum int, jsonString string, requestType RequestType, 
 
 		stationPageCacheMu.Unlock()
 
-		mergeNewStations(sanitizedStations)
+		mergeStations(sanitizedStations)
 		mergeStationLocations(sanitizedStations)
 	case RequestTypePricesPage:
 		priceStationsList, err := decodePagePayload[PriceStation]([]byte(jsonString), pageNum, RequestTypePricesPage)

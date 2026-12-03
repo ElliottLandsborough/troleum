@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -75,5 +76,54 @@ func TestConcurrentCacheUpdatesAndHandlers(t *testing.T) {
 	fuelTypes := getCachedFuelTypes()
 	if len(fuelTypes) == 0 {
 		t.Fatal("expected fuel types cache to remain populated after concurrent cache updates")
+	}
+}
+
+// A refetched page must replace the stored details of stations already in
+// memory, not just add new ones.
+func TestStorePageUpdatesExistingStations(t *testing.T) {
+	resetGlobalMemoryStateForTest()
+	t.Cleanup(resetGlobalMemoryStateForTest)
+
+	storePageInMemory(1, testStationPageJSON, RequestTypeStationsPage, strings.Count(testStationPageJSON, "node_id"))
+
+	updatedPage := strings.NewReplacer(
+		`"trading_name": "Alpha Fuel"`, `"trading_name": "Alpha Fuel Renamed"`,
+		`"fuel_types": ["E10", "DIESEL"]`, `"fuel_types": ["E10", "DIESEL", "E5"]`,
+		`"latitude": 53.483959`, `"latitude": 53.49`,
+	).Replace(testStationPageJSON)
+	storePageInMemory(1, updatedPage, RequestTypeStationsPage, strings.Count(updatedPage, "node_id"))
+
+	stationsMutex.Lock()
+	count := len(stations)
+	idx, ok := stationsIndex["station-1"]
+	var got Station
+	if ok {
+		got = stations[idx]
+	}
+	stationsMutex.Unlock()
+
+	if count != 2 {
+		t.Fatalf("expected 2 stations after refetch, got %d", count)
+	}
+	if !ok || idx != 0 {
+		t.Fatalf("expected station-1 to keep index 0, got %d (found=%v)", idx, ok)
+	}
+	if got.TradingName != "Alpha Fuel Renamed" {
+		t.Fatalf("expected updated trading name, got %q", got.TradingName)
+	}
+	if len(got.FuelTypes) != 3 {
+		t.Fatalf("expected updated fuel types, got %v", got.FuelTypes)
+	}
+	// Coordinates pass through float32 in the UK geofence check.
+	if math.Abs(float64(got.Location.Latitude)-53.49) > 1e-4 {
+		t.Fatalf("expected updated latitude 53.49, got %v", got.Location.Latitude)
+	}
+
+	stationLocationsMutex.Lock()
+	loc := stationLocations["station-1"]
+	stationLocationsMutex.Unlock()
+	if math.Abs(loc.Lat-53.49) > 1e-4 {
+		t.Fatalf("expected station location to be updated to 53.49, got %v", loc.Lat)
 	}
 }
