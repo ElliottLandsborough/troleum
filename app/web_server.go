@@ -74,6 +74,30 @@ func serveCachedFile(filePath string) http.Handler {
 	}))
 }
 
+// contentSecurityPolicy follows Google's allowlist policy for the Maps
+// JavaScript API (developers.google.com/maps/documentation/javascript/content-security-policy),
+// without 'unsafe-inline' scripts: the pages have no inline scripts or event
+// handlers (the JSON-LD block is data and is not executed).
+var contentSecurityPolicy = strings.Join([]string{
+	"default-src 'self'",
+	"script-src 'self' 'unsafe-eval' https://*.googleapis.com https://*.gstatic.com *.google.com https://*.ggpht.com *.googleusercontent.com blob:",
+	"img-src 'self' https://*.googleapis.com https://*.gstatic.com *.google.com *.googleusercontent.com data:",
+	"connect-src 'self' https://*.googleapis.com *.google.com https://*.gstatic.com data: blob:",
+	"frame-src *.google.com",
+	"font-src 'self' https://fonts.gstatic.com",
+	"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+	"worker-src blob:",
+	"object-src 'none'",
+	"base-uri 'self'",
+	"form-action 'self'",
+	"frame-ancestors 'none'",
+}, "; ")
+
+// contentSecurityPolicyHeader is Report-Only for now: browsers log
+// violations to the console without blocking anything. Once the live site
+// shows no violations, switch it to "Content-Security-Policy" to enforce.
+const contentSecurityPolicyHeader = "Content-Security-Policy-Report-Only"
+
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -82,6 +106,7 @@ func securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("Permissions-Policy", "geolocation=(self)")
 		w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
 		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+		w.Header().Set(contentSecurityPolicyHeader, contentSecurityPolicy)
 		next.ServeHTTP(w, r)
 	})
 }

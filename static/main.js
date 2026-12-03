@@ -449,6 +449,14 @@ function stopLocatingUser() {
 }
 
 // --- Retry Location Button Logic ---
+// The "Retry" link in the location hint is wired here rather than with an
+// inline onclick, which a Content-Security-Policy would block.
+document.getElementById('retry-location-hint')?.addEventListener('click', event => {
+    if (event.target.closest('.retry-location-link')) {
+        centerMapOnUserLocation();
+    }
+});
+
 function showRetryLocationButton() {
     let input = getLocationInputElement();
     if (!input) return;
@@ -505,14 +513,14 @@ function logGeolocationError(context, error) {
                 if (result.state === 'denied') {
                     hint.innerHTML = 'Location access is <b>blocked</b>. Please enable it in your browser settings.';
                 } else {
-                    hint.innerHTML = 'Location access was denied. <span style="text-decoration: underline; cursor: pointer;" onclick="centerMapOnUserLocation()">Retry</span> or allow location in your browser settings.';
+                    hint.innerHTML = 'Location access was denied. <span class="retry-location-link" style="text-decoration: underline; cursor: pointer;">Retry</span> or allow location in your browser settings.';
                 }
                 hint.style.display = '';
             }).catch(() => {
                 // Fallback: just show the default hint
                 const hint = document.getElementById('retry-location-hint');
                 if (hint) {
-                    hint.innerHTML = 'Location access was denied. <span style="text-decoration: underline; cursor: pointer;" onclick="centerMapOnUserLocation()">Retry</span> or allow location in your browser settings.';
+                    hint.innerHTML = 'Location access was denied. <span class="retry-location-link" style="text-decoration: underline; cursor: pointer;">Retry</span> or allow location in your browser settings.';
                     hint.style.display = '';
                 }
             });
@@ -520,7 +528,7 @@ function logGeolocationError(context, error) {
             // Fallback: just show the default hint
             const hint = document.getElementById('retry-location-hint');
             if (hint) {
-                hint.innerHTML = 'Location access was denied. <span style="text-decoration: underline; cursor: pointer;" onclick="centerMapOnUserLocation()">Retry</span> or allow location in your browser settings.';
+                hint.innerHTML = 'Location access was denied. <span class="retry-location-link" style="text-decoration: underline; cursor: pointer;">Retry</span> or allow location in your browser settings.';
                 hint.style.display = '';
             }
         }
@@ -900,7 +908,12 @@ function preloadFuelTypes() {
     const fuelTypesUrl = new URL('/api/fuel-types', window.location.origin);
 
     fuelTypesPromise = fetch(fuelTypesUrl)
-        .then(res => res.json())
+        .then(res => {
+            if (!res.ok) {
+                throw new Error(`Fuel types request failed with status ${res.status}`);
+            }
+            return res.json();
+        })
         .then(payload => {
             fuelTypes = Array.isArray(payload?.data) ? payload.data : [];
             fuelTypes.sort(compareFuelTypes);
@@ -1430,6 +1443,11 @@ function initMap() {
 
             try {
                 const res = await fetch(url, { signal: abortController.signal });
+                if (!res.ok) {
+                    // Keep showing the current pins rather than clearing the map.
+                    localConsole('error', `Stations request failed with status ${res.status}`);
+                    return;
+                }
                 const pins = await res.json();
                 latestPins = pins;
                 renderPins(pins);

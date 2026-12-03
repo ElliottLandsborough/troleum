@@ -8,7 +8,6 @@ import (
 	"math"
 	"net/http"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -210,8 +209,8 @@ func selectStations(q stationsQuery) []Station {
 	copy(matches, stations)
 	stationsMutex.Unlock()
 
-	// A fuel type no station sells is not filtered on: all stations are returned.
-	if q.fuelType != "" && slices.Contains(getCachedFuelTypes(), q.fuelType) {
+	// A fuel type that no station sells matches no stations.
+	if q.fuelType != "" {
 		matches = filterStationsByFuelType(matches, q.fuelType)
 		log.Printf("[WEB] Found %d stations with fuel type %s", len(matches), q.fuelType)
 	}

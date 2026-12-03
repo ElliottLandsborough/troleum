@@ -494,3 +494,27 @@ func TestStationsAPIHandlerLimitsTo100WithBbox(t *testing.T) {
 		t.Fatalf("expected 100 stations returned, got %d", len(entries))
 	}
 }
+
+// A fuel type that no station sells returns no stations, not every station.
+func TestStationsAPIHandlerUnknownFuelTypeMatchesNothing(t *testing.T) {
+	resetGlobalMemoryStateForTest()
+	t.Cleanup(resetGlobalMemoryStateForTest)
+	mergeStations([]Station{{NodeID: "a", FuelTypes: []string{"E10"}}, {NodeID: "b", FuelTypes: []string{"B7_STANDARD"}}})
+
+	for query, want := range map[string]int{"fuel_type=E10": 1, "fuel_type=XYZ": 0, "": 2} {
+		w := httptest.NewRecorder()
+		stationsAPIHandler(w, httptest.NewRequest(http.MethodGet, "/api/stations?"+query, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%q: expected 200, got %d", query, w.Code)
+		}
+		var resp struct {
+			Data []json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("%q: decode: %v", query, err)
+		}
+		if len(resp.Data) != want {
+			t.Fatalf("%q: expected %d stations, got %d", query, want, len(resp.Data))
+		}
+	}
+}

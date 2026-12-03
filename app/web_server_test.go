@@ -87,6 +87,15 @@ func TestSecurityHeadersMiddleware(t *testing.T) {
 	if got := w.Header().Get("Cross-Origin-Resource-Policy"); got != "same-origin" {
 		t.Fatalf("expected Cross-Origin-Resource-Policy same-origin, got %q", got)
 	}
+	csp := w.Header().Get(contentSecurityPolicyHeader)
+	for _, want := range []string{"default-src 'self'", "object-src 'none'", "frame-ancestors 'none'", "https://*.googleapis.com"} {
+		if !strings.Contains(csp, want) {
+			t.Fatalf("expected the CSP to contain %q, got %q", want, csp)
+		}
+	}
+	if strings.Contains(csp, "script-src 'self' 'unsafe-inline'") {
+		t.Fatalf("expected no 'unsafe-inline' scripts in the CSP, got %q", csp)
+	}
 }
 
 func TestCanonicalizeHost(t *testing.T) {
