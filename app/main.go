@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -18,55 +19,70 @@ const govAPIStatsLogInterval = 5 * time.Minute
 // needs a token request and a 401 retry.
 const govAPIPageRequestInterval = 3 * time.Second
 
-var (
-	mainWithCancel                      = context.WithCancel
-	mainMakeSignalChan                  = func() chan os.Signal { return make(chan os.Signal, 1) }
-	mainSignalNotify                    = signal.Notify
-	mainLoadUKBoundary                  = loadUKBoundary
-	mainHasUKGeofenceData               = hasUKGeofenceData
-	mainInitEnrichmentTimer             = initEnrichmentTimer
-	mainLoadPageFilesFromDisk           = loadPageFilesFromDisk
-	mainLoadConfig                      = loadConfig
-	mainStartWebServer                  = startWebServer
-	mainNewOAuthClient                  = newOAuthClient
-	mainStartGovAPIStatsLogger          = startGovAPIStatsLogger
-	mainNewTicker                       = time.NewTicker
-	mainRunFeed                         = (*feed).run
-	mainContinuousUpdateCachedFuelTypes = continuousUpdateCachedFuelTypes
-	mainRetryWorker                     = retryWorker
-	mainSleep                           = time.Sleep
-	mainLogFatal                        = log.Fatal
-)
+// startupSteps lists the steps main runs, so tests can replace them.
+type startupSteps struct {
+	signalNotify                    func(c chan<- os.Signal, sig ...os.Signal)
+	loadUKBoundary                  func()
+	hasUKGeofenceData               func() bool
+	initEnrichmentTimer             func(ctx context.Context)
+	loadPageFilesFromDisk           func()
+	loadConfig                      func() Config
+	startWebServer                  func(ctx context.Context) *http.Server
+	newOAuthClient                  func(tokenURL, clientID, clientSecret, scope string, govAPIEnabled bool) *OAuthClient
+	startGovAPIStatsLogger          func(ctx context.Context, client *OAuthClient, interval time.Duration)
+	runFeed                         func(f *feed, ctx context.Context, client *OAuthClient, rateLimiter *time.Ticker)
+	continuousUpdateCachedFuelTypes func(ctx context.Context)
+	retryWorker                     func(ctx context.Context, client *OAuthClient, rateLimiter *time.Ticker)
+	sleep                           func(d time.Duration)
+	logFatal                        func(v ...any)
+}
+
+var startup = startupSteps{
+	signalNotify:                    signal.Notify,
+	loadUKBoundary:                  loadUKBoundary,
+	hasUKGeofenceData:               hasUKGeofenceData,
+	initEnrichmentTimer:             initEnrichmentTimer,
+	loadPageFilesFromDisk:           loadPageFilesFromDisk,
+	loadConfig:                      loadConfig,
+	startWebServer:                  startWebServer,
+	newOAuthClient:                  newOAuthClient,
+	startGovAPIStatsLogger:          startGovAPIStatsLogger,
+	runFeed:                         (*feed).run,
+	continuousUpdateCachedFuelTypes: continuousUpdateCachedFuelTypes,
+	retryWorker:                     retryWorker,
+	sleep:                           time.Sleep,
+	logFatal:                        log.Fatal,
+}
 
 // main is the entry point of the application
 func main() {
 	// Create context that can be cancelled for graceful shutdown
-	ctx, cancel := mainWithCancel(context.Background())
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	// Set up signal handling for graceful shutdown
-	stop := mainMakeSignalChan()
-	mainSignalNotify(stop, os.Interrupt, syscall.SIGTERM)
+	stop := make(chan os.Signal, 1)
+	startup.signalNotify(stop, os.Interrupt, syscall.SIGTERM)
 
 	// Boundary data is required for coordinate normalization; fail fast if unavailable.
-	mainLoadUKBoundary()
-	if !mainHasUKGeofenceData() {
-		mainLogFatal("UK OSM boundary data failed to load; refusing to start")
+	startup.loadUKBoundary()
+	if !startup.hasUKGeofenceData() {
+		startup.logFatal("UK OSM boundary data failed to load; refusing to start")
 	}
 
 	// Initialize enrichment timer BEFORE starting fetchers
-	mainInitEnrichmentTimer(ctx)
+	startup.initEnrichmentTimer(ctx)
 
 	// enrich memory from json files on startup
-	mainLoadPageFilesFromDisk()
+	startup.loadPageFilesFromDisk()
 
-	cfg := mainLoadConfig()
+	cfg := startup.loadConfig()
 
 	// Start web server for saved pages
-	mainStartWebServer(ctx)
+	startup.startWebServer(ctx)
 
 	// Create OAuth client
-	client := mainNewOAuthClient(
+	client := startup.newOAuthClient(
 		fuelFinderAPIBaseURL+"/oauth/generate_access_token",
 		cfg.ClientID,
 		cfg.ClientSecret,
@@ -76,20 +92,20 @@ func main() {
 	setActiveOAuthClient(client)
 
 	// Start continuous fuel types cache updates in a goroutine
-	go mainContinuousUpdateCachedFuelTypes(ctx)
+	go startup.continuousUpdateCachedFuelTypes(ctx)
 
 	if cfg.GovAPIEnabled {
-		mainStartGovAPIStatsLogger(ctx, client, govAPIStatsLogInterval)
+		startup.startGovAPIStatsLogger(ctx, client, govAPIStatsLogInterval)
 
-		rateLimiter := mainNewTicker(govAPIPageRequestInterval)
+		rateLimiter := time.NewTicker(govAPIPageRequestInterval)
 		defer rateLimiter.Stop()
 
 		// One worker per feed (stations, prices), plus the retry worker, all
 		// sharing the rate limiter
 		for _, f := range allFeeds {
-			go mainRunFeed(f, ctx, client, rateLimiter)
+			go startup.runFeed(f, ctx, client, rateLimiter)
 		}
-		go mainRetryWorker(ctx, client, rateLimiter)
+		go startup.retryWorker(ctx, client, rateLimiter)
 
 		log.Println("[MAIN] Started continuous data fetching...")
 	} else {
@@ -107,7 +123,7 @@ func main() {
 
 	// Give goroutines time to clean up (web server has its own 30s timeout)
 	log.Println("[MAIN] Waiting for background workers to finish...")
-	mainSleep(2 * time.Second)
+	startup.sleep(2 * time.Second)
 
 	log.Println("[MAIN] Shutdown complete")
 }

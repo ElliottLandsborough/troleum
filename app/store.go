@@ -1,4 +1,4 @@
-// The stores are the in-memory station, price and location data that the
+// The stores are the in-memory station and price data that the
 // web API reads from.
 package main
 
@@ -6,11 +6,6 @@ import (
 	"log"
 	"sync"
 )
-
-type LatLon struct {
-	Lat float64
-	Lon float64
-}
 
 // Roughly the number of UK stations. Keeping startup capacity close to the
 // live data avoids oversized backing arrays.
@@ -25,10 +20,6 @@ var (
 	priceStations      = make([]PriceStation, 0, initialStationCapacity)
 	priceStationsIndex = make(map[string]int, initialStationCapacity) // node ID -> index in priceStations
 	priceStationsMutex sync.Mutex
-
-	// 1:1 with stations. Only read for /api/stats.
-	stationLocations      = make(map[string]LatLon, initialStationCapacity)
-	stationLocationsMutex sync.Mutex
 )
 
 // mergeStations upserts stations by NodeID so newer API data (name,
@@ -96,7 +87,6 @@ func removeMissingNodeIDs(nodeIDs []string) {
 	// Call separate functions to avoid holding multiple locks simultaneously
 	removeStationsNotInSet(nodeIDSet)
 	removePriceStationsNotInSet(nodeIDSet)
-	removeStationLocationsNotInSet(nodeIDSet)
 
 	stationsMutex.Lock()
 	stationCount := len(stations)
@@ -152,38 +142,4 @@ func removePriceStationsNotInSet(nodeIDSet map[string]struct{}) {
 	log.Printf("[CLEANUP] New price station count after removal: %d", len(newPriceStations))
 	priceStations = newPriceStations
 	priceStationsIndex = newPriceStationsIndex
-}
-
-func removeStationLocationsNotInSet(nodeIDSet map[string]struct{}) {
-	stationLocationsMutex.Lock()
-	defer stationLocationsMutex.Unlock()
-
-	if len(stationLocations) == len(nodeIDSet) {
-		log.Printf("[CLEANUP] Station locations count matches node ID count, no station locations to remove.")
-		return
-	}
-
-	log.Printf("[CLEANUP] Current station locations count before removal: %d", len(stationLocations))
-	newStationLocations := make(map[string]LatLon, len(stationLocations))
-	for nodeID, location := range stationLocations {
-		if _, exists := nodeIDSet[nodeID]; exists {
-			newStationLocations[nodeID] = location
-		}
-	}
-
-	log.Printf("[CLEANUP] New station locations count after removal: %d", len(newStationLocations))
-	stationLocations = newStationLocations
-}
-
-// mergeStationLocations upserts each station's coordinates into
-// stationLocations.
-func mergeStationLocations(newStations []Station) {
-	stationLocationsMutex.Lock()
-	defer stationLocationsMutex.Unlock()
-	for _, newStation := range newStations {
-		stationLocations[newStation.NodeID] = LatLon{
-			Lat: float64(newStation.Location.Latitude),
-			Lon: float64(newStation.Location.Longitude),
-		}
-	}
 }

@@ -149,10 +149,6 @@ func collectMemoryStats(now time.Time) memoryInfo {
 	}
 	priceStationsMutex.Unlock()
 
-	stationLocationsMutex.Lock()
-	stationLocationsCount := len(stationLocations)
-	stationLocationsMutex.Unlock()
-
 	fuelTypesCacheMutex.Lock()
 	fuelTypesCount := len(fuelTypesCache)
 	fuelTypesCacheMutex.Unlock()
@@ -211,7 +207,7 @@ func collectMemoryStats(now time.Time) memoryInfo {
 		StationsCount:                     stationsCount,
 		PriceStationsCount:                priceStationsCount,
 		StationPriceEntriesCount:          priceEntryCount,
-		StationLocationsCount:             stationLocationsCount,
+		StationLocationsCount:             stationsCount, // every station has a location; kept for /api/stats compatibility
 		FuelTypesCachedCount:              fuelTypesCount,
 		CachedStationPagesCount:           cachedStationPagesCount,
 		CachedPricePagesCount:             cachedPricePagesCount,

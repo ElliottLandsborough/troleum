@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -103,161 +104,140 @@ func validateBboxRange(minLat, minLng, maxLat, maxLng float64) error {
 	return nil
 }
 
+// stationsQuery is a parsed and validated /api/stations request.
+type stationsQuery struct {
+	fuelType string // "" means no filter
+
+	hasLocation bool // lat and lng were both given: sort by distance from them
+	lat, lng    float64
+
+	hasBBox                        bool
+	minLat, minLng, maxLat, maxLng float64
+}
+
+// only allow 0-9, dot and minus in lat/lng (only one decimal point allowed)
+var latLngPattern = regexp.MustCompile(`^-?\d+(\.\d+)?$`)
+
+const maxStationsPerResponse = 100
+
 // http://0.0.0.0:8080/stations?fuel_type=E10&lat=53.483959&lng=-2.244644
 func stationsAPIHandler(w http.ResponseWriter, r *http.Request) {
-	// Validate query parameters size
+	q, badRequest := parseStationsQuery(r)
+	if badRequest != "" {
+		http.Error(w, badRequest, http.StatusBadRequest)
+		return
+	}
+
+	response := APIResponse{
+		Code: 200,
+		Data: toBrowserStations(selectStations(q)),
+	}
+	if err := writeJSON(w, response); err != nil {
+		http.Error(w, "Failed to encode stations data", http.StatusInternalServerError)
+		return
+	}
+}
+
+// parseStationsQuery reads and validates the query parameters. On failure it
+// returns the message for a 400 response.
+func parseStationsQuery(r *http.Request) (q stationsQuery, badRequest string) {
 	if err := validateQueryParameters(r); err != nil {
 		log.Printf("[WEB] Query validation error: %v", err)
-		http.Error(w, "Bad request: "+err.Error(), http.StatusBadRequest)
-		return
+		return q, "Bad request: " + err.Error()
+	}
+	params := r.URL.Query()
+
+	q.fuelType = params.Get("fuel_type")
+	if q.fuelType != "" && !fuelTypePattern.MatchString(q.fuelType) {
+		return q, "Invalid fuel_type. Use 1-16 chars: A-Z, 0-9, and underscore only."
 	}
 
-	fuelType := r.URL.Query().Get("fuel_type")
-	if fuelType != "" && !fuelTypePattern.MatchString(fuelType) {
-		http.Error(w, "Invalid fuel_type. Use 1-16 chars: A-Z, 0-9, and underscore only.", http.StatusBadRequest)
-		return
-	}
-
-	lat := r.URL.Query().Get("lat")
-	lng := r.URL.Query().Get("lng")
-	bboxProvided := false
-	var minLat, minLng, maxLat, maxLng float64
-
-	log.Printf("[WEB] Received request for stations with fuel type '%s' and location (%s, %s)", fuelType, lat, lng)
-
-	if fuelType != "" {
-		log.Printf("[WEB] Filtering stations by fuel type: %s", fuelType)
-	} else {
-		log.Printf("[WEB] No fuel type filter applied, returning all stations")
-	}
-
-	// only allow 0-9, dot and minus in lat/lng (only one decimal point allowed)
-	latLngPattern := regexp.MustCompile(`^-?\d+(\.\d+)?$`)
+	lat := params.Get("lat")
+	lng := params.Get("lng")
+	log.Printf("[WEB] Received request for stations with fuel type '%s' and location (%s, %s)", q.fuelType, lat, lng)
 	if lat != "" && !latLngPattern.MatchString(lat) {
-		http.Error(w, "Invalid lat parameter: must be a valid decimal number", http.StatusBadRequest)
-		return
+		return q, "Invalid lat parameter: must be a valid decimal number"
 	}
 	if lng != "" && !latLngPattern.MatchString(lng) {
-		http.Error(w, "Invalid lng parameter: must be a valid decimal number", http.StatusBadRequest)
-		return
+		return q, "Invalid lng parameter: must be a valid decimal number"
 	}
 
-	// make a copy of the stations slice to avoid modifying the original in memorywhen sorting by distance
+	if bbox := params.Get("bbox"); bbox != "" {
+		parts := strings.Split(bbox, ",")
+		if len(parts) != 4 {
+			return q, "Invalid bbox parameter. Use format: minLat,minLng,maxLat,maxLng"
+		}
+		var err1, err2, err3, err4 error
+		q.minLat, err1 = strconv.ParseFloat(parts[0], 64)
+		q.minLng, err2 = strconv.ParseFloat(parts[1], 64)
+		q.maxLat, err3 = strconv.ParseFloat(parts[2], 64)
+		q.maxLng, err4 = strconv.ParseFloat(parts[3], 64)
+		if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
+			return q, "Invalid bbox parameter. Use format: minLat,minLng,maxLat,maxLng with valid float values"
+		}
+		if err := validateBboxRange(q.minLat, q.minLng, q.maxLat, q.maxLng); err != nil {
+			return q, "Invalid bbox: " + err.Error()
+		}
+		q.hasBBox = true
+	}
+
+	if lat != "" && lng != "" {
+		var err1, err2 error
+		q.lat, err1 = strconv.ParseFloat(lat, 64)
+		q.lng, err2 = strconv.ParseFloat(lng, 64)
+		if err1 != nil || err2 != nil {
+			return q, "Invalid lat or lng parameter"
+		}
+		if !isValidLatitude(q.lat) {
+			return q, fmt.Sprintf("Invalid lat: must be between %.1f and %.1f", minLatitude, maxLatitude)
+		}
+		if !isValidLongitude(q.lng) {
+			return q, fmt.Sprintf("Invalid lng: must be between %.1f and %.1f", minLongitude, maxLongitude)
+		}
+		q.hasLocation = true
+	}
+
+	return q, ""
+}
+
+// selectStations returns the stations for a query: filtered by fuel type and
+// bounding box, sorted by distance (with Distance set in miles) when a
+// location is given, and cut down to maxStationsPerResponse.
+func selectStations(q stationsQuery) []Station {
+	// Work on a copy so sorting and setting Distance don't touch the store.
 	stationsMutex.Lock()
 	matches := make([]Station, len(stations))
 	copy(matches, stations)
 	stationsMutex.Unlock()
 
-	fuelTypes := getCachedFuelTypes()
-	// if fuelType matches any of the cached fuel types, log it
-	if fuelType != "" {
-		foundStationsWithFuelType := false
-		for _, ft := range fuelTypes {
-			if ft == fuelType {
-				matches = filterStationsByFuelType(matches, fuelType)
-				log.Printf("[WEB] Found %d stations with fuel type %s", len(matches), fuelType)
-				foundStationsWithFuelType = true
-				break
-			}
-		}
-		if foundStationsWithFuelType {
-			log.Printf("[WEB] Requested fuel type %s is available in cached fuel types", fuelType)
-		} else {
-			log.Printf("[WEB] Requested fuel type %s is NOT available in cached fuel types", fuelType)
-		}
+	// A fuel type no station sells is not filtered on: all stations are returned.
+	if q.fuelType != "" && slices.Contains(getCachedFuelTypes(), q.fuelType) {
+		matches = filterStationsByFuelType(matches, q.fuelType)
+		log.Printf("[WEB] Found %d stations with fuel type %s", len(matches), q.fuelType)
 	}
 
-	if lat != "" && lng != "" {
-		log.Printf("[WEB] Received location parameters: lat=%s, lng=%s", lat, lng)
-	} else {
-		log.Printf("[WEB] No location parameters provided")
-	}
-
-	// If bounding box parameters provided, filter stations to those within the bounding box
-	bbox := r.URL.Query().Get("bbox")
-	if bbox != "" {
-		bboxProvided = true
-		log.Printf("[WEB] Received bounding box parameter: %s", bbox)
-		parts := strings.Split(bbox, ",")
-		if len(parts) != 4 {
-			http.Error(w, "Invalid bbox parameter. Use format: minLat,minLng,maxLat,maxLng", http.StatusBadRequest)
-			return
-		}
-		var err1, err2, err3, err4 error
-		minLat, err1 = strconv.ParseFloat(parts[0], 64)
-		minLng, err2 = strconv.ParseFloat(parts[1], 64)
-		maxLat, err3 = strconv.ParseFloat(parts[2], 64)
-		maxLng, err4 = strconv.ParseFloat(parts[3], 64)
-		if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
-			http.Error(w, "Invalid bbox parameter. Use format: minLat,minLng,maxLat,maxLng with valid float values", http.StatusBadRequest)
-			return
-		}
-		// Validate bbox ranges and values
-		if err := validateBboxRange(minLat, minLng, maxLat, maxLng); err != nil {
-			http.Error(w, "Invalid bbox: "+err.Error(), http.StatusBadRequest)
-			return
-		}
-		matches = filterStationsByBoundingBox(matches, minLat, minLng, maxLat, maxLng)
+	if q.hasBBox {
+		matches = filterStationsByBoundingBox(matches, q.minLat, q.minLng, q.maxLat, q.maxLng)
 		log.Printf("[WEB] Filtered stations to %d within bounding box", len(matches))
 	}
 
-	// If lat/lng provided, sort stations by distance to that location, otherwise return in order received from API/database
-	if lat != "" && lng != "" {
-		log.Printf("[WEB] Sorting stations by distance to provided location (%s, %s)", lat, lng)
-		// Convert lat/lng to float64
-		latFloat, err1 := strconv.ParseFloat(lat, 64)
-		lngFloat, err2 := strconv.ParseFloat(lng, 64)
-		if err1 != nil || err2 != nil {
-			http.Error(w, "Invalid lat or lng parameter", http.StatusBadRequest)
-			return
-		}
-		// Validate coordinate ranges and check for NaN/Infinity
-		if !isValidLatitude(latFloat) {
-			http.Error(w, fmt.Sprintf("Invalid lat: must be between %.1f and %.1f", minLatitude, maxLatitude), http.StatusBadRequest)
-			return
-		}
-		if !isValidLongitude(lngFloat) {
-			http.Error(w, fmt.Sprintf("Invalid lng: must be between %.1f and %.1f", minLongitude, maxLongitude), http.StatusBadRequest)
-			return
-		}
-
-		matches = sortStationsByDistance(matches, latFloat, lngFloat)
-
-		log.Printf("[WEB] Sorted stations by distance to provided location (%s, %s)", lat, lng)
-
+	if q.hasLocation {
+		matches = sortStationsByDistance(matches, q.lat, q.lng)
 		for i := range matches {
 			s := &matches[i]
-			// distance from me to station in km, using haversine formula
-			distance := haversine(latFloat, lngFloat, float64(s.Location.Latitude), float64(s.Location.Longitude))
-			// convert distance to miles, rounded to 2 decimal places. Pad with zeros if necessary to always show 2 decimal places
-			s.Distance = math.Round(distance*0.621371*100) / 100
+			km := haversine(q.lat, q.lng, float64(s.Location.Latitude), float64(s.Location.Longitude))
+			s.Distance = math.Round(km*0.621371*100) / 100 // miles, 2 decimal places
 		}
-		log.Printf("[WEB] Calculated distance for each station from location (%s, %s)", lat, lng)
-
-	} else {
-		log.Printf("[WEB] No location provided, returning stations in original order")
 	}
 
-	// If there are more than 100 stations to be returned, limit the response to 100 stations.
-	if len(matches) > 100 {
-		if bboxProvided {
-			log.Printf("[WEB] More than 100 stations in bbox (%d), selecting 100 stations with spatial spread and cheaper-price preference", len(matches))
-			matches = selectStationsForBoundingBox(matches, 100, minLat, minLng, maxLat, maxLng)
+	if len(matches) > maxStationsPerResponse {
+		if q.hasBBox {
+			log.Printf("[WEB] More than %d stations in bbox (%d), selecting with spatial spread and cheaper-price preference", maxStationsPerResponse, len(matches))
+			matches = selectStationsForBoundingBox(matches, maxStationsPerResponse, q.minLat, q.minLng, q.maxLat, q.maxLng)
 		} else {
-			log.Printf("[WEB] More than 100 stations to be returned (%d), selecting the first 100 stations", len(matches))
-			matches = selectFirstStations(matches, 100)
+			matches = selectFirstStations(matches, maxStationsPerResponse)
 		}
 	}
 
-	// Generate an API response with code 200 and the stations data.
-	response := APIResponse{
-		Code: 200,
-		//Message: "success",
-		Data: toBrowserStations(matches),
-	}
-
-	if err := writeJSON(w, response); err != nil {
-		http.Error(w, "Failed to encode stations data", http.StatusInternalServerError)
-		return
-	}
+	return matches
 }

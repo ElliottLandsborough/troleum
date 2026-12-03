@@ -16,8 +16,8 @@ func TestConcurrentCacheUpdatesAndHandlers(t *testing.T) {
 	stationNodeCount := strings.Count(testStationPageJSON, "node_id")
 	priceNodeCount := strings.Count(testPricePageJSON, "node_id")
 
-	storePageInMemory(1, testStationPageJSON, RequestTypeStationsPage, stationNodeCount)
-	storePageInMemory(1, testPricePageJSON, RequestTypePricesPage, priceNodeCount)
+	storeStationPage(1, testStationPageJSON, stationNodeCount)
+	storePricePage(1, testPricePageJSON, priceNodeCount)
 
 	var wg sync.WaitGroup
 
@@ -26,8 +26,8 @@ func TestConcurrentCacheUpdatesAndHandlers(t *testing.T) {
 		go func(pageNum int) {
 			defer wg.Done()
 			for iteration := 0; iteration < 50; iteration++ {
-				storePageInMemory(pageNum, testStationPageJSON, RequestTypeStationsPage, stationNodeCount)
-				storePageInMemory(pageNum, testPricePageJSON, RequestTypePricesPage, priceNodeCount)
+				storeStationPage(pageNum, testStationPageJSON, stationNodeCount)
+				storePricePage(pageNum, testPricePageJSON, priceNodeCount)
 				updateFuelTypesCache()
 			}
 		}(i + 1)
@@ -85,14 +85,14 @@ func TestStorePageUpdatesExistingStations(t *testing.T) {
 	resetGlobalMemoryStateForTest()
 	t.Cleanup(resetGlobalMemoryStateForTest)
 
-	storePageInMemory(1, testStationPageJSON, RequestTypeStationsPage, strings.Count(testStationPageJSON, "node_id"))
+	storeStationPage(1, testStationPageJSON, strings.Count(testStationPageJSON, "node_id"))
 
 	updatedPage := strings.NewReplacer(
 		`"trading_name": "Alpha Fuel"`, `"trading_name": "Alpha Fuel Renamed"`,
 		`"fuel_types": ["E10", "DIESEL"]`, `"fuel_types": ["E10", "DIESEL", "E5"]`,
 		`"latitude": 53.483959`, `"latitude": 53.49`,
 	).Replace(testStationPageJSON)
-	storePageInMemory(1, updatedPage, RequestTypeStationsPage, strings.Count(updatedPage, "node_id"))
+	storeStationPage(1, updatedPage, strings.Count(updatedPage, "node_id"))
 
 	stationsMutex.Lock()
 	count := len(stations)
@@ -118,12 +118,5 @@ func TestStorePageUpdatesExistingStations(t *testing.T) {
 	// Coordinates pass through float32 in the UK geofence check.
 	if math.Abs(float64(got.Location.Latitude)-53.49) > 1e-4 {
 		t.Fatalf("expected updated latitude 53.49, got %v", got.Location.Latitude)
-	}
-
-	stationLocationsMutex.Lock()
-	loc := stationLocations["station-1"]
-	stationLocationsMutex.Unlock()
-	if math.Abs(loc.Lat-53.49) > 1e-4 {
-		t.Fatalf("expected station location to be updated to 53.49, got %v", loc.Lat)
 	}
 }

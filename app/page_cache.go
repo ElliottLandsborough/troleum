@@ -41,105 +41,121 @@ var (
 	pricePageCacheMu sync.Mutex
 )
 
-// storePageInMemory saves the raw JSON string of a page into the appropriate in-memory map for later enrichment
-func storePageInMemory(pageNum int, jsonString string, requestType RequestType, nodeIDCount int) {
+// pageWorthCaching reports whether a page has any records, and logs pages
+// that look short.
+func pageWorthCaching(pageNum int, feedName string, nodeIDCount int) bool {
 	if nodeIDCount == 0 {
-		log.Printf("[CACHE] ERROR: No node_id occurrences in current page %d of type %s, skipping caching in memory", pageNum, requestType)
+		log.Printf("[CACHE] ERROR: No node_id occurrences in %s page %d, skipping caching in memory", feedName, pageNum)
+		return false
+	}
+	if nodeIDCount < fullPageNodeIDCount {
+		log.Printf("[CACHE] WARNING: %s page %d has a low node_id count of %d", feedName, pageNum, nodeIDCount)
+	}
+	return true
+}
+
+// storeStationPage decodes a stations page, caches it, and merges its
+// stations into the store.
+func storeStationPage(pageNum int, jsonString string, nodeIDCount int) {
+	if !pageWorthCaching(pageNum, "stations", nodeIDCount) {
 		return
 	}
 
-	cacheMeta := cachedPageMeta{CreatedAt: time.Now()}
-
-	switch requestType {
-	case RequestTypeStationsPage:
-		stationList, err := decodePagePayload[Station]([]byte(jsonString), pageNum, RequestTypeStationsPage)
-		if err != nil {
-			log.Printf("[ENRICH] Error processing cached station data for page %d: %v", pageNum, err)
-			return
-		}
-
-		sanitizedStations, fixedCoordsCount, droppedCoordsCount := sanitizeStationCoordinates(stationList)
-		if fixedCoordsCount > 0 || droppedCoordsCount > 0 {
-			log.Printf("[ENRICH] Page %d station coordinate normalization: fixed=%d dropped=%d", pageNum, fixedCoordsCount, droppedCoordsCount)
-		}
-
-		stationPageCacheMu.Lock()
-		stationPageCache[pageNum] = cachedStationPage{
-			cachedPageMeta: cacheMeta,
-			Stations:       sanitizedStations,
-		}
-		if nodeIDCount < fullPageNodeIDCount {
-			log.Printf("[CACHE] WARNING: Page %d of type %s has a low node_id count of %d", pageNum, requestType, nodeIDCount)
-		}
-
-		stationPageCacheMu.Unlock()
-
-		mergeStations(sanitizedStations)
-		mergeStationLocations(sanitizedStations)
-	case RequestTypePricesPage:
-		priceStationsList, err := decodePagePayload[PriceStation]([]byte(jsonString), pageNum, RequestTypePricesPage)
-		if err != nil {
-			log.Printf("[ENRICH] Error processing cached price data for page %d: %v", pageNum, err)
-			return
-		}
-
-		// Some upstream records occasionally arrive in pounds (e.g. 1.55)
-		// while most are in pence (e.g. 155.0). Normalize before merging.
-		normalizedCount := normalizePriceStationsFuelPrices(priceStationsList)
-		if normalizedCount > 0 {
-			log.Printf("[ENRICH] Page %d: normalized %d price value(s) before merge", pageNum, normalizedCount)
-		}
-
-		pricePageCacheMu.Lock()
-		pricePageCache[pageNum] = cachedPricePage{
-			cachedPageMeta: cacheMeta,
-			PriceStations:  priceStationsList,
-		}
-		if nodeIDCount < fullPageNodeIDCount {
-			log.Printf("[CACHE] WARNING: Page %d of type %s has a low node_id count of %d", pageNum, requestType, nodeIDCount)
-		}
-		pricePageCacheMu.Unlock()
-
-		mergePriceStations(priceStationsList)
+	stationList, err := decodePagePayload[Station]([]byte(jsonString), pageNum, "stations")
+	if err != nil {
+		log.Printf("[ENRICH] Error processing cached station data for page %d: %v", pageNum, err)
+		return
 	}
+
+	sanitizedStations, fixedCoordsCount, droppedCoordsCount := sanitizeStationCoordinates(stationList)
+	if fixedCoordsCount > 0 || droppedCoordsCount > 0 {
+		log.Printf("[ENRICH] Page %d station coordinate normalization: fixed=%d dropped=%d", pageNum, fixedCoordsCount, droppedCoordsCount)
+	}
+
+	stationPageCacheMu.Lock()
+	stationPageCache[pageNum] = cachedStationPage{
+		cachedPageMeta: cachedPageMeta{CreatedAt: time.Now()},
+		Stations:       sanitizedStations,
+	}
+	stationPageCacheMu.Unlock()
+
+	mergeStations(sanitizedStations)
 }
 
-// deletePagesAbove deletes every cached page numbered above
-// pageNum. The caller must hold the map's mutex.
-func deletePagesAbove[T any](responseCache map[int]T, requestType RequestType, pageNum int) {
-	log.Printf("[CACHE] Clearing cached page data above page %d of type %s", pageNum, requestType)
-	for key := range responseCache {
+// storePricePage decodes a prices page, caches it, and merges its prices
+// into the store.
+func storePricePage(pageNum int, jsonString string, nodeIDCount int) {
+	if !pageWorthCaching(pageNum, "prices", nodeIDCount) {
+		return
+	}
+
+	priceStationsList, err := decodePagePayload[PriceStation]([]byte(jsonString), pageNum, "prices")
+	if err != nil {
+		log.Printf("[ENRICH] Error processing cached price data for page %d: %v", pageNum, err)
+		return
+	}
+
+	// Some upstream records occasionally arrive in pounds (e.g. 1.55)
+	// while most are in pence (e.g. 155.0). Normalize before merging.
+	normalizedCount := normalizePriceStationsFuelPrices(priceStationsList)
+	if normalizedCount > 0 {
+		log.Printf("[ENRICH] Page %d: normalized %d price value(s) before merge", pageNum, normalizedCount)
+	}
+
+	pricePageCacheMu.Lock()
+	pricePageCache[pageNum] = cachedPricePage{
+		cachedPageMeta: cachedPageMeta{CreatedAt: time.Now()},
+		PriceStations:  priceStationsList,
+	}
+	pricePageCacheMu.Unlock()
+
+	mergePriceStations(priceStationsList)
+}
+
+// deletePagesAbove deletes every cached page numbered above pageNum after
+// the API confirms pageNum is the last page.
+func deletePagesAbove[T any](mu *sync.Mutex, cache map[int]T, feedName string, pageNum int) {
+	if pageNum < 1 {
+		return
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	log.Printf("[CACHE] Clearing cached %s pages above page %d", feedName, pageNum)
+	for key := range cache {
 		if key > pageNum {
-			delete(responseCache, key)
-			log.Printf("[CACHE] Deleted cached page %d of type %s from memory as it's higher than current page %d of type %s", key, requestType, pageNum, requestType)
+			delete(cache, key)
+			log.Printf("[CACHE] Deleted cached %s page %d from memory as it's above the last page %d", feedName, key, pageNum)
 		}
 	}
 }
 
-// clearCachedPagesAfterTerminalPage removes cached pages above the last valid
-// page after the API confirms a terminal page (404 or empty payload).
-func clearCachedPagesAfterTerminalPage(lastValidPage int, requestType RequestType) {
-	if lastValidPage < 1 {
-		return
-	}
+func clearStationPagesAbove(lastValidPage int) {
+	deletePagesAbove(&stationPageCacheMu, stationPageCache, "stations", lastValidPage)
+}
 
-	switch requestType {
-	case RequestTypeStationsPage:
-		stationPageCacheMu.Lock()
-		deletePagesAbove(stationPageCache, requestType, lastValidPage)
-		stationPageCacheMu.Unlock()
-	case RequestTypePricesPage:
-		pricePageCacheMu.Lock()
-		deletePagesAbove(pricePageCache, requestType, lastValidPage)
-		pricePageCacheMu.Unlock()
+func clearPricePagesAbove(lastValidPage int) {
+	deletePagesAbove(&pricePageCacheMu, pricePageCache, "prices", lastValidPage)
+}
+
+// snapshotPages copies a page cache's pages while holding its lock.
+func snapshotPages[T any](mu *sync.Mutex, cache map[int]T) []T {
+	mu.Lock()
+	defer mu.Unlock()
+
+	pages := make([]T, 0, len(cache))
+	for _, page := range cache {
+		pages = append(pages, page)
 	}
+	return pages
 }
 
 const badPayloadPreviewLength = 100 // characters of a bad payload to include in error messages
 
 // decodePagePayload decodes a page body that is either a bare JSON array or
 // wrapped as {"success": ..., "data": [...]}.
-func decodePagePayload[T any](jsonData json.RawMessage, pageNum int, dataType RequestType) ([]T, error) {
+func decodePagePayload[T any](jsonData json.RawMessage, pageNum int, feedName string) ([]T, error) {
 	if len(jsonData) == 0 {
 		return nil, fmt.Errorf("no data found for page %d", pageNum)
 	}
@@ -171,7 +187,7 @@ func decodePagePayload[T any](jsonData json.RawMessage, pageNum int, dataType Re
 			preview = preview[:badPayloadPreviewLength] + "..."
 		}
 		return nil, fmt.Errorf("error unmarshalling %s data for page %d: %v (data length: %d, preview: %s)",
-			dataType, pageNum, err, dataLen, preview)
+			feedName, pageNum, err, dataLen, preview)
 	}
 
 	return result, nil

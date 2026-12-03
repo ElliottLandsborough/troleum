@@ -88,10 +88,10 @@ func TestRemoveMissingStationsUsesStationCache(t *testing.T) {
 	resetGlobalMemoryStateForTest()
 	t.Cleanup(resetGlobalMemoryStateForTest)
 
-	storePageInMemory(1, testStationPageJSON, RequestTypeStationsPage, strings.Count(testStationPageJSON, "node_id"))
-	storePageInMemory(1, testPricePageJSON, RequestTypePricesPage, strings.Count(testPricePageJSON, "node_id"))
+	storeStationPage(1, testStationPageJSON, strings.Count(testStationPageJSON, "node_id"))
+	storePricePage(1, testPricePageJSON, strings.Count(testPricePageJSON, "node_id"))
 
-	storePageInMemory(1, testStationPageJSONStationTwoOnly, RequestTypeStationsPage, strings.Count(testStationPageJSONStationTwoOnly, "node_id"))
+	storeStationPage(1, testStationPageJSONStationTwoOnly, strings.Count(testStationPageJSONStationTwoOnly, "node_id"))
 	removeMissingStations()
 
 	stationsMutex.Lock()
@@ -117,8 +117,8 @@ func TestReloadFromCachedPages(t *testing.T) {
 	stationsIndex = map[string]int{"stale": 0}
 	stationsMutex.Unlock()
 
-	storePageInMemory(1, testStationPageJSON, RequestTypeStationsPage, strings.Count(testStationPageJSON, "node_id"))
-	storePageInMemory(1, testPricePageJSON, RequestTypePricesPage, strings.Count(testPricePageJSON, "node_id"))
+	storeStationPage(1, testStationPageJSON, strings.Count(testStationPageJSON, "node_id"))
+	storePricePage(1, testPricePageJSON, strings.Count(testPricePageJSON, "node_id"))
 
 	reloadFromCachedPages()
 

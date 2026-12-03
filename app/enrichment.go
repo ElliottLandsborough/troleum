@@ -84,94 +84,32 @@ func runEnrichment() {
 	resetEnrichmentTimerLocked(enrichmentInterval)
 }
 
-func reloadFromCachedPage(pageNum int, requestType RequestType) {
-	switch requestType {
-	case RequestTypeStationsPage:
-		var cache cachedStationPage
-		var exists bool
-		stationPageCacheMu.Lock()
-		cache, exists = stationPageCache[pageNum]
-		stationPageCacheMu.Unlock()
-
-		if !exists {
-			log.Printf("[ENRICH] No cached data found in memory for page %d of type %s", pageNum, requestType)
-			return
-		}
-
-		log.Printf("[ENRICH] Loading data from cached response for page %d of type %s", pageNum, requestType)
-		mergeStations(cache.Stations)
-		mergeStationLocations(cache.Stations)
-	case RequestTypePricesPage:
-		var cache cachedPricePage
-		var exists bool
-		pricePageCacheMu.Lock()
-		cache, exists = pricePageCache[pageNum]
-		pricePageCacheMu.Unlock()
-
-		if !exists {
-			log.Printf("[ENRICH] No cached data found in memory for page %d of type %s", pageNum, requestType)
-			return
-		}
-
-		log.Printf("[ENRICH] Loading data from cached response for page %d of type %s", pageNum, requestType)
-		mergePriceStations(cache.PriceStations)
-	default:
-		log.Printf("[ENRICH] Invalid request type %s for loading cached page data", requestType)
-		return
-	}
-}
-
-// LoadDataFromCachedResponses processes the JSON data stored in the in-memory maps and merges it into the global stations and priceStations slices and indexes for enrichment
+// reloadFromCachedPages rebuilds the stores from the in-memory page cache:
+// it drops stations no longer on any cached page, then re-merges every page.
 func reloadFromCachedPages() {
 	removeMissingStations()
 
 	log.Println("[ENRICH] Loading data from ALL in-memory cached responses for enrichment")
 
-	// Collect price page numbers while locked to avoid race condition
-	pricePageCacheMu.Lock()
-	pricePageNums := make([]int, 0, len(pricePageCache))
-	for pageNum := range pricePageCache {
-		pricePageNums = append(pricePageNums, pageNum)
-	}
-	log.Printf("[ENRICH] Found %d cached price pages in memory", len(pricePageNums))
-	pricePageCacheMu.Unlock()
-
-	// Load price data from in-memory cache
-	for _, pageNum := range pricePageNums {
-		reloadFromCachedPage(pageNum, RequestTypePricesPage)
+	pricePages := snapshotPages(&pricePageCacheMu, pricePageCache)
+	log.Printf("[ENRICH] Found %d cached price pages in memory", len(pricePages))
+	for _, page := range pricePages {
+		mergePriceStations(page.PriceStations)
 	}
 
-	// Collect station page numbers while locked to avoid race condition
-	stationPageCacheMu.Lock()
-	stationPageNums := make([]int, 0, len(stationPageCache))
-	for pageNum := range stationPageCache {
-		stationPageNums = append(stationPageNums, pageNum)
-	}
-	log.Printf("[ENRICH] Found %d cached station pages in memory", len(stationPageNums))
-	stationPageCacheMu.Unlock()
-
-	// Load station data from in-memory cache
-	for _, pageNum := range stationPageNums {
-		reloadFromCachedPage(pageNum, RequestTypeStationsPage)
+	stationPages := snapshotPages(&stationPageCacheMu, stationPageCache)
+	log.Printf("[ENRICH] Found %d cached station pages in memory", len(stationPages))
+	for _, page := range stationPages {
+		mergeStations(page.Stations)
 	}
 }
 
 func removeMissingStations() {
-	nodeIDs := make([]string, 0)
-
 	log.Printf("[CLEANUP] Collecting node IDs from cached station pages to identify which stations are still active")
 
-	// Snapshot the station pages while locked to avoid race conditions.
-	stationPageCacheMu.Lock()
-	stationPagesCopy := make(map[int]cachedStationPage, len(stationPageCache))
-	for pageNum, cache := range stationPageCache {
-		stationPagesCopy[pageNum] = cache
-	}
-	stationPageCacheMu.Unlock()
-
-	// Process snapshot outside the lock
-	for _, cache := range stationPagesCopy {
-		for _, station := range cache.Stations {
+	nodeIDs := make([]string, 0)
+	for _, page := range snapshotPages(&stationPageCacheMu, stationPageCache) {
+		for _, station := range page.Stations {
 			nodeIDs = append(nodeIDs, station.NodeID)
 		}
 	}

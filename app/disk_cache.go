@@ -100,6 +100,6 @@ func loadPageFile(f *feed, name string) bool {
 	}
 
 	contentString := string(content)
-	storePageInMemory(pageNum, contentString, f.requestType, strings.Count(contentString, "node_id"))
+	f.pages.save(pageNum, contentString, strings.Count(contentString, "node_id"))
 	return true
 }

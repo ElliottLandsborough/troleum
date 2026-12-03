@@ -234,7 +234,7 @@ func TestRaiseMaxPagesIfReached(t *testing.T) {
 }
 
 func TestBackoffDelay(t *testing.T) {
-	f := newFeed("test", RequestTypePricesPage, "http://example.test", time.Minute, 2*time.Minute, 15*time.Minute)
+	f := newFeed("test", "http://example.test", pricesFeed.pages, time.Minute, 2*time.Minute, 15*time.Minute)
 	tests := []struct {
 		failures   int
 		retryAfter time.Duration

@@ -21,14 +21,6 @@ import (
 	"time"
 )
 
-// RequestType identifies which dataset a page belongs to.
-type RequestType string
-
-const (
-	RequestTypeStationsPage RequestType = "stations_page"
-	RequestTypePricesPage   RequestType = "prices_page"
-)
-
 const (
 	stationsCycleCooldown = 6 * time.Hour
 	pricesCycleCooldown   = 5 * time.Minute
@@ -72,8 +64,8 @@ func (r pageFetchResult) isFailure() bool {
 type feed struct {
 	name          string // "stations" or "prices": used in cache file names
 	label         string // "STATIONS" or "PRICES": used in log lines
-	requestType   RequestType
 	apiURL        string // page URL without the batch-number parameter
+	pages         pageStore
 	cycleCooldown time.Duration
 
 	// Pause after repeated failures: failureBackoff, doubling up to maxFailureBackoff.
@@ -93,12 +85,18 @@ type feed struct {
 	backoffUntil      time.Time     // end of the current failure backoff, if any
 }
 
-func newFeed(name string, requestType RequestType, apiURL string, cycleCooldown, failureBackoff, maxFailureBackoff time.Duration) *feed {
+// pageStore is where a feed puts the pages it fetches (page_cache.go).
+type pageStore struct {
+	save       func(pageNum int, body string, nodeIDCount int) // decode, cache and merge into the store
+	clearAbove func(lastValidPage int)                         // forget pages past the last one
+}
+
+func newFeed(name string, apiURL string, pages pageStore, cycleCooldown, failureBackoff, maxFailureBackoff time.Duration) *feed {
 	f := &feed{
 		name:              name,
 		label:             strings.ToUpper(name),
-		requestType:       requestType,
 		apiURL:            apiURL,
+		pages:             pages,
 		cycleCooldown:     cycleCooldown,
 		failureBackoff:    failureBackoff,
 		maxFailureBackoff: maxFailureBackoff,
@@ -114,9 +112,11 @@ func newFeed(name string, requestType RequestType, apiURL string, cycleCooldown,
 const fuelFinderAPIBaseURL = "https://www.fuel-finder.service.gov.uk/api/v1"
 
 var (
-	stationsFeed = newFeed("stations", RequestTypeStationsPage, fuelFinderAPIBaseURL+"/pfs",
+	stationsFeed = newFeed("stations", fuelFinderAPIBaseURL+"/pfs",
+		pageStore{save: storeStationPage, clearAbove: clearStationPagesAbove},
 		stationsCycleCooldown, stationsFailureBackoff, stationsMaxFailureBackoff)
-	pricesFeed = newFeed("prices", RequestTypePricesPage, fuelFinderAPIBaseURL+"/pfs/fuel-prices",
+	pricesFeed = newFeed("prices", fuelFinderAPIBaseURL+"/pfs/fuel-prices",
+		pageStore{save: storePricePage, clearAbove: clearPricePagesAbove},
 		pricesCycleCooldown, pricesFailureBackoff, pricesMaxFailureBackoff)
 	allFeeds = []*feed{stationsFeed, pricesFeed}
 )
@@ -406,7 +406,7 @@ func (f *feed) fetchPageFromAPI(ctx context.Context, client *OAuthClient, pageNu
 	}
 	f.logf("Page %d contains %d node_id occurrences", pageNum, nodeIDCount)
 
-	storePageInMemory(pageNum, bodyString, f.requestType, nodeIDCount)
+	f.pages.save(pageNum, bodyString, nodeIDCount)
 
 	// Save the page to JSON so startup can reload cached responses into memory.
 	if filePath, err := writePageFile(bodyString, pageNum, f.name); err != nil {
@@ -436,7 +436,7 @@ func (f *feed) handleErrorStatus(resp *http.Response, pageNum int) pageFetchResu
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
 		f.logf("Page %d returned 404, treating as last page", pageNum)
-		clearCachedPagesAfterTerminalPage(pageNum-1, f.requestType)
+		f.pages.clearAbove(pageNum - 1)
 		f.learnMaxPagesFromTerminalPage(pageNum - 1)
 		return pageFetchFinalPage
 
@@ -504,7 +504,7 @@ func (f *feed) retryPageFromAPI(client *OAuthClient, pageNum int) bool {
 		return true
 	}
 	logf("Page %d contains %d node_id occurrences", pageNum, nodeIDCount)
-	storePageInMemory(pageNum, bodyString, f.requestType, nodeIDCount)
+	f.pages.save(pageNum, bodyString, nodeIDCount)
 
 	filePath, err := writePageFile(bodyString, pageNum, f.name)
 	if err != nil {

@@ -7,7 +7,7 @@ import (
 
 func TestDecodePagePayload(t *testing.T) {
 	direct := json.RawMessage(`[{"node_id":"station-1"}]`)
-	stationsDirect, err := decodePagePayload[Station](direct, 1, RequestTypeStationsPage)
+	stationsDirect, err := decodePagePayload[Station](direct, 1, "stations")
 	if err != nil {
 		t.Fatalf("direct array parse failed: %v", err)
 	}
@@ -16,7 +16,7 @@ func TestDecodePagePayload(t *testing.T) {
 	}
 
 	wrapped := json.RawMessage(`{"success":true,"data":[{"node_id":"station-2"}]}`)
-	stationsWrapped, err := decodePagePayload[Station](wrapped, 2, RequestTypeStationsPage)
+	stationsWrapped, err := decodePagePayload[Station](wrapped, 2, "stations")
 	if err != nil {
 		t.Fatalf("wrapped parse failed: %v", err)
 	}
@@ -24,10 +24,10 @@ func TestDecodePagePayload(t *testing.T) {
 		t.Fatalf("unexpected wrapped parse result: %#v", stationsWrapped)
 	}
 
-	if _, err := decodePagePayload[Station](json.RawMessage(``), 3, RequestTypeStationsPage); err == nil {
+	if _, err := decodePagePayload[Station](json.RawMessage(``), 3, "stations"); err == nil {
 		t.Fatal("expected error for empty JSON payload")
 	}
-	if _, err := decodePagePayload[Station](json.RawMessage(`{"broken":`), 4, RequestTypeStationsPage); err == nil {
+	if _, err := decodePagePayload[Station](json.RawMessage(`{"broken":`), 4, "stations"); err == nil {
 		t.Fatal("expected error for malformed JSON payload")
 	}
 }

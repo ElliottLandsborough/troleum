@@ -10,39 +10,48 @@ import (
 	"time"
 )
 
+// stubStartup replaces every startup step with a no-op (the shutdown signal
+// arrives straight away) and restores the real steps when the test ends.
+// Tests then override the steps they care about.
+func stubStartup(t *testing.T) {
+	t.Helper()
+	original := startup
+	t.Cleanup(func() { startup = original })
+
+	startup = startupSteps{
+		signalNotify:                    func(c chan<- os.Signal, _ ...os.Signal) { c <- os.Interrupt },
+		loadUKBoundary:                  func() {},
+		hasUKGeofenceData:               func() bool { return true },
+		initEnrichmentTimer:             func(context.Context) {},
+		loadPageFilesFromDisk:           func() {},
+		loadConfig:                      func() Config { return Config{ClientID: "id", ClientSecret: "secret"} },
+		startWebServer:                  func(context.Context) *http.Server { return nil },
+		newOAuthClient:                  func(string, string, string, string, bool) *OAuthClient { return &OAuthClient{} },
+		startGovAPIStatsLogger:          func(context.Context, *OAuthClient, time.Duration) {},
+		runFeed:                         func(*feed, context.Context, *OAuthClient, *time.Ticker) {},
+		continuousUpdateCachedFuelTypes: func(context.Context) {},
+		retryWorker:                     func(context.Context, *OAuthClient, *time.Ticker) {},
+		sleep:                           func(time.Duration) {},
+		logFatal:                        func(...any) { t.Fatal("logFatal should not be called in the success path") },
+	}
+}
+
 // runMainWithStubs runs main with every startup step stubbed and reports
 // how many feed workers and retry workers it started.
 func runMainWithStubs(t *testing.T, govAPIEnabled bool) (feedWorkers, retryWorkers int32) {
 	t.Helper()
+	stubStartup(t)
+
 	var feeds, retries atomic.Int32
 	var started sync.WaitGroup
-
-	origLoadConfig, origRunFeed, origRetryWorker, origNewTicker, origStatsLogger := mainLoadConfig, mainRunFeed, mainRetryWorker, mainNewTicker, mainStartGovAPIStatsLogger
-	origSignalNotify, origLoadUKBoundary, origHasUKGeofenceData, origInitEnrichmentTimer := mainSignalNotify, mainLoadUKBoundary, mainHasUKGeofenceData, mainInitEnrichmentTimer
-	origLoadPageFiles, origStartWebServer, origNewOAuthClient, origFuelTypes, origSleep := mainLoadPageFilesFromDisk, mainStartWebServer, mainNewOAuthClient, mainContinuousUpdateCachedFuelTypes, mainSleep
-	t.Cleanup(func() {
-		mainLoadConfig, mainRunFeed, mainRetryWorker, mainNewTicker, mainStartGovAPIStatsLogger = origLoadConfig, origRunFeed, origRetryWorker, origNewTicker, origStatsLogger
-		mainSignalNotify, mainLoadUKBoundary, mainHasUKGeofenceData, mainInitEnrichmentTimer = origSignalNotify, origLoadUKBoundary, origHasUKGeofenceData, origInitEnrichmentTimer
-		mainLoadPageFilesFromDisk, mainStartWebServer, mainNewOAuthClient, mainContinuousUpdateCachedFuelTypes, mainSleep = origLoadPageFiles, origStartWebServer, origNewOAuthClient, origFuelTypes, origSleep
-	})
-
-	mainSignalNotify = func(c chan<- os.Signal, _ ...os.Signal) { c <- os.Interrupt }
-	mainLoadUKBoundary = func() {}
-	mainHasUKGeofenceData = func() bool { return true }
-	mainInitEnrichmentTimer = func(context.Context) {}
-	mainLoadPageFilesFromDisk = func() {}
-	mainLoadConfig = func() Config { return Config{ClientID: "id", ClientSecret: "secret", GovAPIEnabled: govAPIEnabled} }
-	mainStartWebServer = func(context.Context) *http.Server { return nil }
-	mainNewOAuthClient = func(string, string, string, string, bool) *OAuthClient { return &OAuthClient{} }
-	mainStartGovAPIStatsLogger = func(context.Context, *OAuthClient, time.Duration) {}
-	mainNewTicker = func(time.Duration) *time.Ticker { return time.NewTicker(time.Hour) }
-	mainContinuousUpdateCachedFuelTypes = func(context.Context) {}
-	mainSleep = func(time.Duration) {}
 	if govAPIEnabled {
 		started.Add(len(allFeeds) + 1)
 	}
-	mainRunFeed = func(*feed, context.Context, *OAuthClient, *time.Ticker) { feeds.Add(1); started.Done() }
-	mainRetryWorker = func(context.Context, *OAuthClient, *time.Ticker) { retries.Add(1); started.Done() }
+	startup.loadConfig = func() Config {
+		return Config{ClientID: "id", ClientSecret: "secret", GovAPIEnabled: govAPIEnabled}
+	}
+	startup.runFeed = func(*feed, context.Context, *OAuthClient, *time.Ticker) { feeds.Add(1); started.Done() }
+	startup.retryWorker = func(context.Context, *OAuthClient, *time.Ticker) { retries.Add(1); started.Done() }
 
 	main()
 	started.Wait()
@@ -62,85 +71,29 @@ func TestMainStartsWorkersOnlyWhenGovAPIEnabled(t *testing.T) {
 }
 
 func TestMainStartupAndGracefulShutdown(t *testing.T) {
-	origWithCancel := mainWithCancel
-	origMakeSignalChan := mainMakeSignalChan
-	origSignalNotify := mainSignalNotify
-	origLoadUKBoundary := mainLoadUKBoundary
-	origHasUKGeofenceData := mainHasUKGeofenceData
-	origInitEnrichmentTimer := mainInitEnrichmentTimer
-	origLoadDataFromJSONFiles := mainLoadPageFilesFromDisk
-	origLoadConfig := mainLoadConfig
-	origStartWebServer := mainStartWebServer
-	origNewOAuthClient := mainNewOAuthClient
-	origStartGovAPIStatsLogger := mainStartGovAPIStatsLogger
-	origNewTicker := mainNewTicker
-	origRunFeed := mainRunFeed
-	origContinuousUpdateCachedFuelTypes := mainContinuousUpdateCachedFuelTypes
-	origRetryWorker := mainRetryWorker
-	origSleep := mainSleep
-	origLogFatal := mainLogFatal
-	t.Cleanup(func() {
-		mainWithCancel = origWithCancel
-		mainMakeSignalChan = origMakeSignalChan
-		mainSignalNotify = origSignalNotify
-		mainLoadUKBoundary = origLoadUKBoundary
-		mainHasUKGeofenceData = origHasUKGeofenceData
-		mainInitEnrichmentTimer = origInitEnrichmentTimer
-		mainLoadPageFilesFromDisk = origLoadDataFromJSONFiles
-		mainLoadConfig = origLoadConfig
-		mainStartWebServer = origStartWebServer
-		mainNewOAuthClient = origNewOAuthClient
-		mainStartGovAPIStatsLogger = origStartGovAPIStatsLogger
-		mainNewTicker = origNewTicker
-		mainRunFeed = origRunFeed
-		mainContinuousUpdateCachedFuelTypes = origContinuousUpdateCachedFuelTypes
-		mainRetryWorker = origRetryWorker
-		mainSleep = origSleep
-		mainLogFatal = origLogFatal
-	})
-
-	mainWithCancel = context.WithCancel
-	mainMakeSignalChan = func() chan os.Signal { return make(chan os.Signal, 1) }
-	mainSignalNotify = func(c chan<- os.Signal, _ ...os.Signal) {
-		c <- os.Interrupt
-	}
-	mainLoadUKBoundary = func() {}
-	mainHasUKGeofenceData = func() bool { return true }
-	mainInitEnrichmentTimer = func(context.Context) {}
-	mainLoadPageFilesFromDisk = func() {}
-	mainLoadConfig = func() Config {
-		return Config{ClientID: "id", ClientSecret: "secret"}
-	}
-	mainStartWebServer = func(context.Context) *http.Server { return nil }
-	mainNewOAuthClient = func(tokenURL, clientID, clientSecret, scope string, govAPIEnabled bool) *OAuthClient {
-		return &OAuthClient{}
-	}
-	mainStartGovAPIStatsLogger = func(context.Context, *OAuthClient, time.Duration) {}
-	mainNewTicker = func(time.Duration) *time.Ticker { return time.NewTicker(1 * time.Millisecond) }
-	mainRunFeed = func(*feed, context.Context, *OAuthClient, *time.Ticker) {}
-	mainContinuousUpdateCachedFuelTypes = func(context.Context) {}
-	mainRetryWorker = func(context.Context, *OAuthClient, *time.Ticker) {}
-	mainSleep = func(time.Duration) {}
-	mainLogFatal = func(...interface{}) {
-		t.Fatal("mainLogFatal should not be called in success path")
-	}
+	stubStartup(t)
+	var steps []string
+	startup.loadPageFilesFromDisk = func() { steps = append(steps, "load pages") }
+	startup.startWebServer = func(context.Context) *http.Server { steps = append(steps, "web server"); return nil }
+	startup.sleep = func(time.Duration) { steps = append(steps, "shutdown wait") }
 
 	main()
+
+	want := []string{"load pages", "web server", "shutdown wait"}
+	if len(steps) != len(want) {
+		t.Fatalf("expected steps %v, got %v", want, steps)
+	}
+	for i := range want {
+		if steps[i] != want[i] {
+			t.Fatalf("expected steps %v, got %v", want, steps)
+		}
+	}
 }
 
 func TestMainFailsFastWhenBoundaryDataUnavailable(t *testing.T) {
-	origLoadUKBoundary := mainLoadUKBoundary
-	origHasUKGeofenceData := mainHasUKGeofenceData
-	origLogFatal := mainLogFatal
-	t.Cleanup(func() {
-		mainLoadUKBoundary = origLoadUKBoundary
-		mainHasUKGeofenceData = origHasUKGeofenceData
-		mainLogFatal = origLogFatal
-	})
-
-	mainLoadUKBoundary = func() {}
-	mainHasUKGeofenceData = func() bool { return false }
-	mainLogFatal = func(...interface{}) { panic("fatal") }
+	stubStartup(t)
+	startup.hasUKGeofenceData = func() bool { return false }
+	startup.logFatal = func(...any) { panic("fatal") }
 
 	defer func() {
 		if r := recover(); r == nil {

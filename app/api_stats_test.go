@@ -67,10 +67,6 @@ func TestCollectMemoryStats(t *testing.T) {
 	}
 	priceStationsMutex.Unlock()
 
-	stationLocationsMutex.Lock()
-	stationLocations = map[string]LatLon{"s1": {Lat: 1, Lon: 1}, "s2": {Lat: 2, Lon: 2}}
-	stationLocationsMutex.Unlock()
-
 	fuelTypesCacheMutex.Lock()
 	fuelTypesCache = []string{"E10", "E5", "B7"}
 	fuelTypesCacheMutex.Unlock()
@@ -93,8 +89,8 @@ func TestCollectMemoryStats(t *testing.T) {
 	if stats.StationPriceEntriesCount != 3 {
 		t.Fatalf("expected 3 station price entries, got %d", stats.StationPriceEntriesCount)
 	}
-	if stats.StationLocationsCount != 2 {
-		t.Fatalf("expected 2 station locations, got %d", stats.StationLocationsCount)
+	if stats.StationLocationsCount != 3 {
+		t.Fatalf("expected station locations count to match the 3 stations, got %d", stats.StationLocationsCount)
 	}
 	if stats.FuelTypesCachedCount != 3 {
 		t.Fatalf("expected 3 cached fuel types, got %d", stats.FuelTypesCachedCount)

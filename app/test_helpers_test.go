@@ -101,10 +101,6 @@ func resetGlobalMemoryStateForTest() {
 	priceStationsIndex = make(map[string]int, 100000)
 	priceStationsMutex.Unlock()
 
-	stationLocationsMutex.Lock()
-	stationLocations = make(map[string]LatLon, 100000)
-	stationLocationsMutex.Unlock()
-
 	stationPageCacheMu.Lock()
 	stationPageCache = make(map[int]cachedStationPage, 1000)
 	stationPageCacheMu.Unlock()
