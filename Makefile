@@ -6,6 +6,14 @@ LOCAL_ENV_FILE ?= .env
 LOCAL_JSON_DIR ?= $(CURDIR)/json
 LOCAL_TMPFS ?= /tmp:rw,noexec,nosuid,nodev,size=64m
 
+# Memory cap for the container. The app normally uses about 50 MiB.
+# --memory-swap equal to --memory stops the container using swap, so a
+# runaway process is killed and restarted instead of pushing the host into
+# heavy swapping. GOMEMLIMIT makes Go's GC work harder before the hard cap.
+MEMORY_LIMIT ?= 160m
+GO_MEMORY_LIMIT ?= 128MiB
+MEMORY_RUN_ARGS = --memory=$(MEMORY_LIMIT) --memory-swap=$(MEMORY_LIMIT) -e GOMEMLIMIT=$(GO_MEMORY_LIMIT)
+
 REMOTE_IMAGE_NAME ?= troleum-app:runtime
 REMOTE_IMAGE_TAR ?= troleum_runtime.tar
 REMOTE_HOST ?= golf4deploy
@@ -54,6 +62,7 @@ help:
 	@echo "  ASSET_VERSION=$(ASSET_VERSION)"
 	@echo "  LOCAL_ENV_FILE=$(LOCAL_ENV_FILE)"
 	@echo "  LOCAL_TMPFS=$(LOCAL_TMPFS)"
+	@echo "  MEMORY_LIMIT=$(MEMORY_LIMIT) GO_MEMORY_LIMIT=$(GO_MEMORY_LIMIT)"
 	@echo "  REMOTE_SSH_USER=$(REMOTE_SSH_USER)"
 	@echo "  REMOTE_ENV_FILE_LOCAL=$(REMOTE_ENV_FILE_LOCAL)"
 	@echo "  REMOTE_ENV_MODE=$(REMOTE_ENV_MODE)"
@@ -74,6 +83,7 @@ run: stop
 		--read-only \
 		--tmpfs $(LOCAL_TMPFS) \
 		--env-file $(LOCAL_ENV_FILE) \
+		$(MEMORY_RUN_ARGS) \
 		-p $(HOST_PORT):$(CONTAINER_PORT) \
 		-v $(LOCAL_JSON_DIR):/app/json \
 		$(IMAGE_NAME)
@@ -123,7 +133,7 @@ send-prod-env:
 run-remote:
 	ssh $(REMOTE_CONN) "$(REMOTE_ENGINE) load -i $(REMOTE_BASE_DIR)/$(REMOTE_IMAGE_TAR)"
 	ssh $(REMOTE_CONN) "$(REMOTE_ENGINE) rm -f $(REMOTE_CONTAINER_NAME) >/dev/null 2>&1 || true"
-	ssh $(REMOTE_CONN) "$(REMOTE_ENGINE) run -d --restart unless-stopped --read-only --tmpfs $(REMOTE_TMPFS) --platform $(REMOTE_PLATFORM) -p $(REMOTE_HOST_PORT):$(REMOTE_CONTAINER_PORT) -v $(REMOTE_JSON_DIR):/app/json:Z --env-file $(REMOTE_BASE_DIR)/$(REMOTE_ENV_FILE_REMOTE) $(REMOTE_EXTRA_RUN_ARGS) --name $(REMOTE_CONTAINER_NAME) $(REMOTE_IMAGE_NAME)"
+	ssh $(REMOTE_CONN) "$(REMOTE_ENGINE) run -d --restart unless-stopped --read-only --tmpfs $(REMOTE_TMPFS) --platform $(REMOTE_PLATFORM) -p $(REMOTE_HOST_PORT):$(REMOTE_CONTAINER_PORT) -v $(REMOTE_JSON_DIR):/app/json:Z --env-file $(REMOTE_BASE_DIR)/$(REMOTE_ENV_FILE_REMOTE) $(MEMORY_RUN_ARGS) $(REMOTE_EXTRA_RUN_ARGS) --name $(REMOTE_CONTAINER_NAME) $(REMOTE_IMAGE_NAME)"
 	ssh $(REMOTE_CONN) 'set -euo pipefail; uid=$$(id -u); export XDG_RUNTIME_DIR="/run/user/$$uid"; export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$$uid/bus"; mkdir -p ~/.config/systemd/user; $(REMOTE_ENGINE) generate systemd --name $(REMOTE_CONTAINER_NAME) --files --new; mv -f container-$(REMOTE_CONTAINER_NAME).service ~/.config/systemd/user/; systemctl --user daemon-reload; systemctl --user enable --now container-$(REMOTE_CONTAINER_NAME).service'
 	ssh $(REMOTE_CONN) "rm -f $(REMOTE_BASE_DIR)/$(REMOTE_IMAGE_TAR)"
 
