@@ -198,29 +198,31 @@ func hasUKGeofenceData() bool {
 	return len(ukGeofencePolygons) > 0
 }
 
+// normalizeUKStationCoordinates returns the station's coordinates if they are
+// in the UK, or a repaired version of them, or ok=false if neither is. The
+// boundary checks run in float32, but the coordinates returned keep their
+// full precision, so unrepaired coordinates come back exactly as given.
 func normalizeUKStationCoordinates(lat, lng float64) (float64, float64, bool) {
-	lat32 := float32(lat)
-	lng32 := float32(lng)
-	if !isWithinWorldBounds(lat32, lng32) {
+	if !isWithinWorldBounds(float32(lat), float32(lng)) {
 		return 0, 0, false
 	}
 
 	// Try the original and common corruption variants.
-	candidates := []geoPoint{
-		{lat: lat32, lng: lng32},   // original
-		{lat: lng32, lng: lat32},   // swapped
-		{lat: lat32, lng: -lng32},  // longitude sign flipped
-		{lat: lng32, lng: -lat32},  // swapped + longitude sign flipped in swapped form
-		{lat: -lat32, lng: lng32},  // latitude sign flipped
-		{lat: -lat32, lng: -lng32}, // both signs flipped
+	candidates := [][2]float64{
+		{lat, lng},   // original
+		{lng, lat},   // swapped
+		{lat, -lng},  // longitude sign flipped
+		{lng, -lat},  // swapped + longitude sign flipped in swapped form
+		{-lat, lng},  // latitude sign flipped
+		{-lat, -lng}, // both signs flipped
 	}
 
 	// Prefer a candidate on land; only then accept one just off the coast,
 	// so an exact repair always wins over a near miss.
 	for _, accept := range []func(lat, lng float32) bool{isValidUKCoordinate, isNearUKCoordinate} {
-		for _, candidate := range candidates {
-			if accept(candidate.lat, candidate.lng) {
-				return float64(candidate.lat), float64(candidate.lng), true
+		for _, c := range candidates {
+			if accept(float32(c[0]), float32(c[1])) {
+				return c[0], c[1], true
 			}
 		}
 	}

@@ -30,9 +30,11 @@ func mustEnv(key string) string {
 	return val
 }
 
-// parseBoolEnv parses a string as a bool (1, true, yes, on = true; 0, false, no, off = false)
+// parseBoolEnv parses a string as a bool (1, true, yes, on = true; 0, false, no, off = false).
+// Surrounding whitespace is ignored, including a trailing \r from an env file
+// saved with Windows line endings.
 func parseBoolEnv(val string) bool {
-	switch strings.ToLower(val) {
+	switch strings.ToLower(strings.TrimSpace(val)) {
 	case "1", "true", "yes", "on":
 		return true
 	case "0", "false", "no", "off":

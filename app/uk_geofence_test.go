@@ -235,7 +235,7 @@ func TestSanitizeStationsForUKMapView(t *testing.T) {
 		},
 	}
 
-	sanitized, fixed, dropped := sanitizeStationCoordinatesWithEpsilon(input, 1e-5)
+	sanitized, fixed, dropped := sanitizeStationCoordinates(input)
 
 	if len(sanitized) != 2 {
 		t.Fatalf("sanitizeStationCoordinates() len = %d, want 2", len(sanitized))
@@ -256,34 +256,6 @@ func TestSanitizeStationsForUKMapView(t *testing.T) {
 	if abs(float64(sanitized[1].Location.Latitude)-55.9174088) > 1e-5 || abs(float64(sanitized[1].Location.Longitude)-(-4.3215535)) > 1e-5 {
 		t.Fatalf("sanitizeStationCoordinates() swap fix failed, got (%v, %v)", sanitized[1].Location.Latitude, sanitized[1].Location.Longitude)
 	}
-}
-
-// Helper for test: like sanitizeStationCoordinates but uses epsilon for 'fixed' count
-func sanitizeStationCoordinatesWithEpsilon(input []Station, epsilon float64) ([]Station, int, int) {
-	sanitized := make([]Station, 0, len(input))
-	fixed := 0
-	dropped := 0
-
-	for _, station := range input {
-		lat := float64(station.Location.Latitude)
-		lng := float64(station.Location.Longitude)
-
-		normalizedLat, normalizedLng, ok := normalizeUKStationCoordinates(lat, lng)
-		if !ok {
-			dropped++
-			continue
-		}
-
-		if abs(normalizedLat-lat) > epsilon || abs(normalizedLng-lng) > epsilon {
-			fixed++
-		}
-
-		station.Location.Latitude = FlexFloat(normalizedLat)
-		station.Location.Longitude = FlexFloat(normalizedLng)
-		sanitized = append(sanitized, station)
-	}
-
-	return sanitized, fixed, dropped
 }
 
 func TestHasUKGeofenceData(t *testing.T) {
@@ -482,5 +454,18 @@ func TestDistanceToSegment(t *testing.T) {
 		if got := distanceToSegment(tt.ax, tt.ay, tt.bx, tt.by); math.Abs(got-tt.want) > 1e-9 {
 			t.Fatalf("%s: expected %v, got %v", tt.name, tt.want, got)
 		}
+	}
+}
+
+// Coordinates that need no repair come back exactly as given (not rounded
+// through float32), so they are not counted as fixed.
+func TestSanitizeStationCoordinatesKeepsPrecision(t *testing.T) {
+	input := []Station{{NodeID: "inland", Location: Location{Latitude: 53.483959, Longitude: -2.244644}}}
+	sanitized, fixed, dropped := sanitizeStationCoordinates(input)
+	if fixed != 0 || dropped != 0 {
+		t.Fatalf("expected nothing fixed or dropped, got fixed=%d dropped=%d", fixed, dropped)
+	}
+	if got := sanitized[0].Location; got.Latitude != 53.483959 || got.Longitude != -2.244644 {
+		t.Fatalf("expected coordinates unchanged, got (%v, %v)", got.Latitude, got.Longitude)
 	}
 }
