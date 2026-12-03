@@ -1,6 +1,4 @@
 let map;
-let fuelTypes = [];
-let fuelTypesPromise = null;
 let latestPins = null;
 let markersById = new Map();
 let infoWindowsById = new Map();
@@ -11,7 +9,10 @@ let userLat = null;
 let userLng = null;
 let routesApiRouteClass = null;
 let activeRoutePolylines = [];
-let routeDistanceMilesByStationId = new Map();
+// Station ID -> { miles, origin } for routes driven to that station. A
+// distance is only shown while the current origin is still where it was
+// measured from (see getRouteDistanceMiles).
+let routeDistanceByStationId = new Map();
 let userLocationInfoWindow = null;
 let userEstimatedAddress = null;
 let searchLocationInfoWindow = null;
@@ -382,19 +383,11 @@ function handleMapThemeChange() {
 }
 
 function loadSortOptionPreference() {
-    try {
-        return localStorage.getItem(SORT_OPTION_STORAGE_KEY);
-    } catch {
-        return null;
-    }
+    return readStoredValue(SORT_OPTION_STORAGE_KEY);
 }
 
 function persistSortOptionPreference(value) {
-    try {
-        localStorage.setItem(SORT_OPTION_STORAGE_KEY, value || 'distance');
-    } catch {
-        // Ignore storage failures (private mode, blocked storage, etc.)
-    }
+    writeStoredValue(SORT_OPTION_STORAGE_KEY, value || 'distance');
 }
 
 function startLocatingUser() {
@@ -493,6 +486,35 @@ function hideRetryLocationButton() {
     }
 }
 
+const RETRY_LOCATION_HINT_HTML = 'Location access was denied. <span class="retry-location-link" style="text-decoration: underline; cursor: pointer;">Retry</span> or allow location in your browser settings.';
+const BLOCKED_LOCATION_HINT_HTML = 'Location access is <b>blocked</b>. Please enable it in your browser settings.';
+
+function showLocationHint(html) {
+    const hint = document.getElementById('retry-location-hint');
+    if (!hint) {
+        return;
+    }
+    hint.innerHTML = html;
+    hint.style.display = '';
+}
+
+// Shows why location is unavailable: blocked for good (the user must change
+// browser settings) or just denied this time (offer a retry).
+function handleGeolocationPermissionDenied() {
+    if (!navigator.permissions?.query) {
+        showLocationHint(RETRY_LOCATION_HINT_HTML);
+        return;
+    }
+
+    navigator.permissions.query({ name: 'geolocation' })
+        .then(result => {
+            showLocationHint(result.state === 'denied' ? BLOCKED_LOCATION_HINT_HTML : RETRY_LOCATION_HINT_HTML);
+        })
+        .catch(() => {
+            showLocationHint(RETRY_LOCATION_HINT_HTML);
+        });
+}
+
 function logGeolocationError(context, error) {
     const code = error?.code;
     const message = error?.message || 'Unknown geolocation error';
@@ -503,37 +525,6 @@ function logGeolocationError(context, error) {
         showRetryLocationButton();
         handleGeolocationPermissionDenied();
         break;
-    // Handle geolocation permission denied: update UI and optionally disable features
-    function handleGeolocationPermissionDenied() {
-        // Use Permissions API to check if denied is permanent
-        if (navigator.permissions && navigator.permissions.query) {
-            navigator.permissions.query({ name: 'geolocation' }).then(result => {
-                const hint = document.getElementById('retry-location-hint');
-                if (!hint) return;
-                if (result.state === 'denied') {
-                    hint.innerHTML = 'Location access is <b>blocked</b>. Please enable it in your browser settings.';
-                } else {
-                    hint.innerHTML = 'Location access was denied. <span class="retry-location-link" style="text-decoration: underline; cursor: pointer;">Retry</span> or allow location in your browser settings.';
-                }
-                hint.style.display = '';
-            }).catch(() => {
-                // Fallback: just show the default hint
-                const hint = document.getElementById('retry-location-hint');
-                if (hint) {
-                    hint.innerHTML = 'Location access was denied. <span class="retry-location-link" style="text-decoration: underline; cursor: pointer;">Retry</span> or allow location in your browser settings.';
-                    hint.style.display = '';
-                }
-            });
-        } else {
-            // Fallback: just show the default hint
-            const hint = document.getElementById('retry-location-hint');
-            if (hint) {
-                hint.innerHTML = 'Location access was denied. <span class="retry-location-link" style="text-decoration: underline; cursor: pointer;">Retry</span> or allow location in your browser settings.';
-                hint.style.display = '';
-            }
-        }
-        // Optionally, disable location-dependent features here
-    }
     case 2:
         localConsole('warn', `[GEO] ${context}: position unavailable (${message})`);
         break;
@@ -549,8 +540,26 @@ function isMobileLayout() {
     return window.innerWidth <= INFO_PANEL_MOBILE_BREAKPOINT;
 }
 
+// localStorage can throw when storage is blocked (private modes, strict
+// cookie settings, sandboxed frames); the panel then just isn't remembered.
+function readStoredValue(key) {
+    try {
+        return localStorage.getItem(key);
+    } catch {
+        return null;
+    }
+}
+
+function writeStoredValue(key, value) {
+    try {
+        localStorage.setItem(key, value);
+    } catch {
+        // Ignore storage failures.
+    }
+}
+
 function loadInfoPanelState() {
-    const storedValue = localStorage.getItem(INFO_PANEL_STORAGE_KEY);
+    const storedValue = readStoredValue(INFO_PANEL_STORAGE_KEY);
     if (storedValue === 'open') {
         isInfoPanelOpen = true;
         return;
@@ -565,7 +574,7 @@ function loadInfoPanelState() {
 }
 
 function persistInfoPanelState() {
-    localStorage.setItem(INFO_PANEL_STORAGE_KEY, isInfoPanelOpen ? 'open' : 'closed');
+    writeStoredValue(INFO_PANEL_STORAGE_KEY, isInfoPanelOpen ? 'open' : 'closed');
 }
 
 function applyInfoPanelState() {
@@ -900,34 +909,6 @@ function getStationRequestOrigin() {
     return null;
 }
 
-function preloadFuelTypes() {
-    if (fuelTypesPromise) {
-        return fuelTypesPromise;
-    }
-
-    const fuelTypesUrl = new URL('/api/fuel-types', window.location.origin);
-
-    fuelTypesPromise = fetch(fuelTypesUrl)
-        .then(res => {
-            if (!res.ok) {
-                throw new Error(`Fuel types request failed with status ${res.status}`);
-            }
-            return res.json();
-        })
-        .then(payload => {
-            fuelTypes = Array.isArray(payload?.data) ? payload.data : [];
-            fuelTypes.sort(compareFuelTypes);
-            return fuelTypes;
-        })
-        .catch(err => {
-            localConsole('error', 'Failed to preload fuel types:', err);
-            fuelTypes = [];
-            return fuelTypes;
-        });
-
-    return fuelTypesPromise;
-}
-
 function getFuelTypeLabel(fuelType) {
     const labels = {
         E10: 'Petrol (E10)',
@@ -1094,8 +1075,32 @@ function getDistanceHtml(distance, isDistanceSelected) {
     return `<span class="title">📏 Distance: </span>${safeValueText}`;
 }
 
+// How far the current origin may move (in degrees, about 100 m) before a
+// route distance measured from the old origin is no longer shown.
+const ROUTE_ORIGIN_TOLERANCE_DEGREES = 0.001;
+
+function isSameRouteOrigin(a, b) {
+    return a != null && b != null
+        && Math.abs(a.lat - b.lat) <= ROUTE_ORIGIN_TOLERANCE_DEGREES
+        && Math.abs(a.lng - b.lng) <= ROUTE_ORIGIN_TOLERANCE_DEGREES;
+}
+
+// Returns the driving distance to a station if it was measured from the
+// current origin, or null (after a search or a move, it no longer applies).
+function getRouteDistanceMiles(stationId) {
+    const entry = routeDistanceByStationId.get(stationId);
+    if (!entry) {
+        return null;
+    }
+    if (!isSameRouteOrigin(entry.origin, getCurrentRouteOrigin())) {
+        routeDistanceByStationId.delete(stationId);
+        return null;
+    }
+    return entry.miles;
+}
+
 function getDistanceHtmlForPin(pin, isDistanceSelected) {
-    const routeDistance = routeDistanceMilesByStationId.get(String(pin?.id));
+    const routeDistance = getRouteDistanceMiles(String(pin?.id));
     if (routeDistance != null && routeDistance !== 0) {
         return getDistanceHtml(routeDistance, isDistanceSelected).replace('Distance:', 'Route distance:');
     }
@@ -1226,7 +1231,7 @@ async function showRouteForStation(markerId) {
         }
 
         if (routeMiles != null) {
-            routeDistanceMilesByStationId.set(String(pin.id), routeMiles);
+            routeDistanceByStationId.set(String(pin.id), { miles: routeMiles, origin });
         }
 
         if (latestPins) {
@@ -1401,13 +1406,6 @@ function initMap() {
             }
         }, GEOLOCATION_WATCH_OPTIONS);
     }
-
-    // Fire-and-forget preload: starts immediately but never blocks map/markers rendering.
-    preloadFuelTypes().then(() => {
-        if (latestPins) {
-            renderStationInfo(latestPins);
-        }
-    });
 
     // Create bounds to fit all markers
     //const bounds = new google.maps.LatLngBounds();
