@@ -59,6 +59,10 @@ func deletePageFilesAbove(feedName string, lastValidPage int) {
 	}
 }
 
+// createPageTempFile creates the temp file a page is written to before being
+// renamed into place. Swappable in tests to simulate a failed write.
+var createPageTempFile = os.CreateTemp
+
 // writePageFile writes a raw API page to json/<feedName>_page_<n>.json.
 //
 // It writes to a temporary file in the same directory and renames it into
@@ -75,7 +79,7 @@ func writePageFile(body string, pageNum int, feedName string) (string, error) {
 
 	// The leading dot keeps temp files from matching the page-file names
 	// loaded at startup.
-	tmp, err := os.CreateTemp(dir, "."+filename+".tmp-*")
+	tmp, err := createPageTempFile(dir, "."+filename+".tmp-*")
 	if err != nil {
 		return "", err
 	}

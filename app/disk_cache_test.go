@@ -65,14 +65,26 @@ func TestWritePageFileFailureKeepsPreviousCopy(t *testing.T) {
 		t.Fatalf("seed write failed: %v", err)
 	}
 
-	// Make the directory read-only so the temp file cannot be created.
-	if err := os.Chmod("json", 0o500); err != nil {
-		t.Fatalf("chmod json dir: %v", err)
+	// Hand writePageFile a read-only handle to its temp file, so the write
+	// fails. (Directory permissions can't be used: CI runs tests as root,
+	// which ignores them.)
+	original := createPageTempFile
+	t.Cleanup(func() { createPageTempFile = original })
+	createPageTempFile = func(dir, pattern string) (*os.File, error) {
+		f, err := original(dir, pattern)
+		if err != nil {
+			return nil, err
+		}
+		name := f.Name()
+		f.Close()
+		return os.Open(name)
 	}
-	t.Cleanup(func() { _ = os.Chmod("json", 0o755) })
 
 	if _, err := writePageFile("bad", 4, "stations"); err == nil {
-		t.Fatal("expected writePageFile to return an error when the directory is not writable")
+		t.Fatal("expected writePageFile to return an error when the write fails")
+	}
+	if leftovers, _ := filepath.Glob(filepath.Join("json", ".stations_page_4.json.tmp-*")); len(leftovers) != 0 {
+		t.Fatalf("expected the temp file to be removed, found %v", leftovers)
 	}
 
 	content, err := os.ReadFile(filepath.Join("json", "stations_page_4.json"))
