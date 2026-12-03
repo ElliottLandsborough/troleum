@@ -6,12 +6,15 @@ LOCAL_ENV_FILE ?= .env
 LOCAL_JSON_DIR ?= $(CURDIR)/json
 LOCAL_TMPFS ?= /tmp:rw,noexec,nosuid,nodev,size=64m
 
-# Memory cap for the container. The app normally uses about 50 MiB.
+# Memory cap for the container. In production (Dec 2026) the app uses
+# about 20-30 MB, peaking at 31 MB (memory.peak, startup included), so this
+# leaves about 3x headroom.
 # --memory-swap equal to --memory stops the container using swap, so a
 # runaway process is killed and restarted instead of pushing the host into
-# heavy swapping. GOMEMLIMIT makes Go's GC work harder before the hard cap.
-MEMORY_LIMIT ?= 160m
-GO_MEMORY_LIMIT ?= 128MiB
+# heavy swapping. GOMEMLIMIT makes Go's GC work harder before the hard cap;
+# it sits below the cap to leave room for memory Go does not manage.
+MEMORY_LIMIT ?= 96m
+GO_MEMORY_LIMIT ?= 72MiB
 MEMORY_RUN_ARGS = --memory=$(MEMORY_LIMIT) --memory-swap=$(MEMORY_LIMIT) -e GOMEMLIMIT=$(GO_MEMORY_LIMIT)
 
 REMOTE_IMAGE_NAME ?= troleum-app:runtime
