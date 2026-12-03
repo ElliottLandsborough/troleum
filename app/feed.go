@@ -76,7 +76,7 @@ type feed struct {
 	cycleWait   func(time.Duration) <-chan time.Time
 	backoffWait func(time.Duration) <-chan time.Time
 	fetchPage   func(ctx context.Context, client *OAuthClient, pageNum int, rateLimiter *time.Ticker) pageFetchResult
-	retryPage   func(client *OAuthClient, pageNum int) bool
+	retryPage   func(ctx context.Context, client *OAuthClient, pageNum int) bool
 
 	mu                sync.RWMutex
 	lastCycleComplete time.Time
@@ -376,9 +376,19 @@ func (f *feed) fetchPageFromAPI(ctx context.Context, client *OAuthClient, pageNu
 	}
 
 	f.logf("Fetching page %d", pageNum)
-	req, _ := http.NewRequest("GET", f.pageURL(pageNum), nil)
+	// The request carries ctx so shutdown cancels it instead of waiting for
+	// the client timeout.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.pageURL(pageNum), nil)
+	if err != nil {
+		f.logf("Error building request for page %d: %v", pageNum, err)
+		return pageFetchSkipPage
+	}
 	resp, err := client.Do(req)
 	if err != nil {
+		if ctx.Err() != nil {
+			f.logf("Shutdown requested, abandoning page %d fetch", pageNum)
+			return pageFetchCanceled
+		}
 		f.logf("Error making request for page %d: %v", pageNum, err)
 		retryQueue.add(pageNum, f)
 		return pageFetchRetryLater
@@ -469,14 +479,19 @@ func (f *feed) handleErrorStatus(resp *http.Response, pageNum int) pageFetchResu
 
 // retryPageFromAPI fetches one page for the retry worker (the caller has
 // already waited for the rate limiter). It returns true when the page should
-// leave the retry queue, false when it should be retried again.
-func (f *feed) retryPageFromAPI(client *OAuthClient, pageNum int) bool {
+// leave the retry queue, false when it should be retried again. Canceling ctx
+// cancels the request.
+func (f *feed) retryPageFromAPI(ctx context.Context, client *OAuthClient, pageNum int) bool {
 	logf := func(format string, args ...any) {
 		log.Printf("[RETRY-"+f.label+"] "+format, args...)
 	}
 
 	logf("Fetching page %d", pageNum)
-	req, _ := http.NewRequest("GET", f.pageURL(pageNum), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.pageURL(pageNum), nil)
+	if err != nil {
+		logf("Error building request for page %d: %v, dropping retry", pageNum, err)
+		return true
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		logf("Error making request for page %d: %v", pageNum, err)
@@ -521,12 +536,13 @@ func (f *feed) retryPageFromAPI(client *OAuthClient, pageNum int) bool {
 		return true
 	}
 
-	filePath, err := writePageFile(bodyString, pageNum, f.name)
-	if err != nil {
+	// The page is already in memory, so a failed disk write is only logged,
+	// as on the main fetch path: fetching it again would not fix the disk.
+	if filePath, err := writePageFile(bodyString, pageNum, f.name); err != nil {
 		logf("Error saving JSON file for page %d: %v", pageNum, err)
-		return false
+	} else {
+		logf("Saved page %d to file: %s", pageNum, filepath.Base(filePath))
 	}
-	logf("Saved page %d to file: %s", pageNum, filepath.Base(filePath))
 	return true
 }
 

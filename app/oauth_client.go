@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -263,7 +264,7 @@ func (c *OAuthClient) Do(req *http.Request) (*http.Response, error) {
 
 	log.Printf("[AUTH] Preparing authenticated request: %s %s", req.Method, req.URL.String())
 
-	token, err := c.getValidToken(false)
+	token, err := c.getValidToken(req.Context(), false)
 	if err != nil {
 		log.Printf("[AUTH] Failed to get valid token for request %s %s: %v", req.Method, req.URL.String(), err)
 		return nil, err
@@ -284,7 +285,7 @@ func (c *OAuthClient) Do(req *http.Request) (*http.Response, error) {
 	log.Printf("[AUTH] Received 401 for %s %s, forcing token refresh and retrying once", req.Method, req.URL.String())
 	resp.Body.Close()
 
-	refreshedToken, refreshErr := c.getValidToken(true)
+	refreshedToken, refreshErr := c.getValidToken(req.Context(), true)
 	if refreshErr != nil {
 		log.Printf("[AUTH] Forced refresh after 401 failed for %s %s: %v", req.Method, req.URL.String(), refreshErr)
 		return nil, refreshErr
@@ -340,8 +341,8 @@ func (c *OAuthClient) send(req *http.Request) (*http.Response, error) {
 }
 
 // getValidToken returns a cached token, refreshing it when it is close to
-// expiry or when forceRefresh is set.
-func (c *OAuthClient) getValidToken(forceRefresh bool) (string, error) {
+// expiry or when forceRefresh is set. ctx cancels any token request.
+func (c *OAuthClient) getValidToken(ctx context.Context, forceRefresh bool) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -361,7 +362,7 @@ func (c *OAuthClient) getValidToken(forceRefresh bool) (string, error) {
 
 	if c.token != nil && c.token.RefreshToken != "" {
 		log.Printf("[AUTH] Access token expired/expiring, attempting refresh token flow")
-		if err := c.refreshToken(); err == nil {
+		if err := c.refreshToken(ctx); err == nil {
 			log.Printf("[AUTH] Refresh token flow succeeded")
 			return c.token.AccessToken, nil
 		}
@@ -373,7 +374,7 @@ func (c *OAuthClient) getValidToken(forceRefresh bool) (string, error) {
 
 	// Fallback to client credentials flow
 	log.Printf("[AUTH] Requesting new access token via client credentials flow")
-	if err := c.fetchToken(); err != nil {
+	if err := c.fetchToken(ctx); err != nil {
 		log.Printf("[AUTH] Client credentials token request failed: %v", err)
 		return "", err
 	}
@@ -382,37 +383,39 @@ func (c *OAuthClient) getValidToken(forceRefresh bool) (string, error) {
 	return c.token.AccessToken, nil
 }
 
-// Fetch token (client_credentials)
-func (c *OAuthClient) fetchToken() error {
+// fetchToken gets a new token with the client credentials grant.
+func (c *OAuthClient) fetchToken(ctx context.Context) error {
 	form := url.Values{}
 	form.Set("grant_type", "client_credentials")
 	form.Set("client_id", c.clientID)
 	form.Set("client_secret", c.clientSecret)
 	form.Set("scope", c.scope)
 
-	return c.requestToken(form)
+	return c.requestToken(ctx, form)
 }
 
-// Refresh token
-func (c *OAuthClient) refreshToken() error {
+// refreshToken renews the token with the refresh token grant.
+func (c *OAuthClient) refreshToken(ctx context.Context) error {
 	form := url.Values{}
 	form.Set("grant_type", "refresh_token")
 	form.Set("refresh_token", c.token.RefreshToken)
 	form.Set("client_id", c.clientID)
 	form.Set("client_secret", c.clientSecret)
 
-	return c.requestToken(form)
+	return c.requestToken(ctx, form)
 }
 
-// Shared token request logic
-func (c *OAuthClient) requestToken(form url.Values) error {
+// requestToken posts form to the token endpoint and stores the token it
+// returns.
+func (c *OAuthClient) requestToken(ctx context.Context, form url.Values) error {
 	grantType := form.Get("grant_type")
 	if grantType == "" {
 		grantType = "unknown"
 	}
 	log.Printf("[AUTH] Requesting token from token endpoint using grant_type=%s", grantType)
 
-	req, err := http.NewRequest(
+	req, err := http.NewRequestWithContext(
+		ctx,
 		http.MethodPost,
 		c.tokenURL,
 		bytes.NewBufferString(form.Encode()),
@@ -450,6 +453,17 @@ func (c *OAuthClient) requestToken(form url.Values) error {
 	if !envelope.Success {
 		log.Printf("[AUTH] Token endpoint returned success=false (grant_type=%s): %s", grantType, envelope.Message)
 		return fmt.Errorf("token error: %s", envelope.Message)
+	}
+
+	if envelope.Data.AccessToken == "" {
+		log.Printf("[AUTH] Token endpoint returned success without an access_token (grant_type=%s)", grantType)
+		return errors.New("token response has no access_token")
+	}
+
+	// A refresh response may leave out refresh_token, meaning the current
+	// one stays valid (RFC 6749 section 6): keep it rather than lose it.
+	if envelope.Data.RefreshToken == "" && grantType == "refresh_token" && c.token != nil {
+		envelope.Data.RefreshToken = c.token.RefreshToken
 	}
 
 	c.token = &envelope.Data

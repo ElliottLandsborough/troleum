@@ -97,7 +97,7 @@ func TestRetryFetchStationsPageStatusHandling(t *testing.T) {
 				}, nil
 			}))
 
-			if got := stationsFeed.retryPageFromAPI(client, 1); got != tt.want {
+			if got := stationsFeed.retryPageFromAPI(context.Background(), client, 1); got != tt.want {
 				t.Fatalf("stationsFeed.retryPageFromAPI() = %v, want %v", got, tt.want)
 			}
 		})
@@ -125,7 +125,7 @@ func TestRetryFetchPricesPageStatusHandling(t *testing.T) {
 				}, nil
 			}))
 
-			if got := pricesFeed.retryPageFromAPI(client, 1); got != tt.want {
+			if got := pricesFeed.retryPageFromAPI(context.Background(), client, 1); got != tt.want {
 				t.Fatalf("pricesFeed.retryPageFromAPI() = %v, want %v", got, tt.want)
 			}
 		})
@@ -151,10 +151,10 @@ func TestRetryFetchPagesSuccessStoresCachedPages(t *testing.T) {
 		}, nil
 	}))
 
-	if !stationsFeed.retryPageFromAPI(client, 1) {
+	if !stationsFeed.retryPageFromAPI(context.Background(), client, 1) {
 		t.Fatal("expected retryFetchStationsPage success")
 	}
-	if !pricesFeed.retryPageFromAPI(client, 1) {
+	if !pricesFeed.retryPageFromAPI(context.Background(), client, 1) {
 		t.Fatal("expected retryFetchPricesPage success")
 	}
 
@@ -260,11 +260,11 @@ func TestRetryWorkerProcessOutcomeBranches(t *testing.T) {
 				return ch
 			}
 
-			stationsFeed.retryPage = func(*OAuthClient, int) bool {
+			stationsFeed.retryPage = func(context.Context, *OAuthClient, int) bool {
 				cancel()
 				return tt.processorResult
 			}
-			pricesFeed.retryPage = func(*OAuthClient, int) bool {
+			pricesFeed.retryPage = func(context.Context, *OAuthClient, int) bool {
 				cancel()
 				return tt.processorResult
 			}
@@ -327,7 +327,7 @@ func TestRetryWorkerRunsDuringCycleCooldown(t *testing.T) {
 		t.Fatal("test setup: expected prices feed to be in cooldown")
 	}
 	processed := false
-	pricesFeed.retryPage = func(*OAuthClient, int) bool {
+	pricesFeed.retryPage = func(context.Context, *OAuthClient, int) bool {
 		processed = true
 		return true
 	}
@@ -384,7 +384,7 @@ func TestRetryWorkerContextDoneWhileWaitingRateLimiter(t *testing.T) {
 	}
 
 	processorCalled := false
-	stationsFeed.retryPage = func(*OAuthClient, int) bool {
+	stationsFeed.retryPage = func(context.Context, *OAuthClient, int) bool {
 		processorCalled = true
 		return true
 	}
@@ -412,7 +412,7 @@ func TestRetryFetchStationsPageBodyReadError(t *testing.T) {
 		}, nil
 	}))
 
-	if got := stationsFeed.retryPageFromAPI(client, 10); got {
+	if got := stationsFeed.retryPageFromAPI(context.Background(), client, 10); got {
 		t.Fatal("expected false when stations response body read fails")
 	}
 }
@@ -426,7 +426,7 @@ func TestRetryFetchPricesPageBodyReadError(t *testing.T) {
 		}, nil
 	}))
 
-	if got := pricesFeed.retryPageFromAPI(client, 10); got {
+	if got := pricesFeed.retryPageFromAPI(context.Background(), client, 10); got {
 		t.Fatal("expected false when prices response body read fails")
 	}
 }
@@ -454,7 +454,7 @@ func TestRetryFetchPagesZeroNodeIDKeepsExistingCopy(t *testing.T) {
 	}))
 
 	for f, good := range goodPages {
-		if !f.retryPageFromAPI(client, 20) {
+		if !f.retryPageFromAPI(context.Background(), client, 20) {
 			t.Fatalf("expected %s zero-node retry to be dropped from the queue (true)", f.name)
 		}
 		onDisk, err := os.ReadFile(filepath.Join("json", f.name+"_page_20.json"))
@@ -481,7 +481,9 @@ func TestRetryFetchPagesZeroNodeIDKeepsExistingCopy(t *testing.T) {
 	}
 }
 
-func TestRetryFetchPagesSaveErrorReturnsFalse(t *testing.T) {
+// A failed disk write must not keep a page in the retry queue: the page is
+// already in memory, and fetching it again would not fix the disk.
+func TestRetryPageWriteErrorStillLeavesQueue(t *testing.T) {
 	resetGlobalMemoryStateForTest()
 	t.Cleanup(resetGlobalMemoryStateForTest)
 	withTempWorkingDir(t)
@@ -498,11 +500,18 @@ func TestRetryFetchPagesSaveErrorReturnsFalse(t *testing.T) {
 		}, nil
 	}))
 
-	if got := stationsFeed.retryPageFromAPI(client, 30); got {
-		t.Fatal("expected false when stations writePageFile fails")
+	if !stationsFeed.retryPageFromAPI(context.Background(), client, 30) {
+		t.Fatal("expected the stations retry to finish despite the write error")
 	}
-	if got := pricesFeed.retryPageFromAPI(client, 30); got {
-		t.Fatal("expected false when prices writePageFile fails")
+	if !pricesFeed.retryPageFromAPI(context.Background(), client, 30) {
+		t.Fatal("expected the prices retry to finish despite the write error")
+	}
+
+	stationPageCacheMu.Lock()
+	_, stationStored := stationPageCache[30]
+	stationPageCacheMu.Unlock()
+	if !stationStored {
+		t.Fatal("expected the page to be stored in memory despite the write error")
 	}
 }
 
@@ -521,7 +530,7 @@ func TestRetryWorkerRequeuesWhileFeedBacksOff(t *testing.T) {
 	pricesFeed.lastCycleComplete = time.Time{}
 	pricesFeed.backoffUntil = time.Now().Add(10 * time.Minute)
 	processed := false
-	pricesFeed.retryPage = func(*OAuthClient, int) bool {
+	pricesFeed.retryPage = func(context.Context, *OAuthClient, int) bool {
 		processed = true
 		return true
 	}

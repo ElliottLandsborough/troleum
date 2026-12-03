@@ -834,11 +834,76 @@ func TestFetchPageSkipsUndecodablePage(t *testing.T) {
 	if got := pricesFeed.fetchPageFromAPI(context.Background(), client, 1, rateLimiter); got != pageFetchSkipPage {
 		t.Fatalf("expected pageFetchSkipPage, got %v", got)
 	}
-	if got := pricesFeed.retryPageFromAPI(client, 1); !got {
+	if got := pricesFeed.retryPageFromAPI(context.Background(), client, 1); !got {
 		t.Fatal("expected the retry to be dropped")
 	}
 	content, err := os.ReadFile(filepath.Join(pageFilesDir, pageFileName("prices", 1)))
 	if err != nil || string(content) != testPricePageJSON {
 		t.Fatalf("expected the good page file to be kept, got %q (err %v)", content, err)
+	}
+}
+
+// blockingRoundTripper holds every request until its context is canceled,
+// like a gov API that has stopped answering.
+func blockingRoundTripper(started chan<- struct{}) roundTripFunc {
+	return func(req *http.Request) (*http.Response, error) {
+		started <- struct{}{}
+		<-req.Context().Done()
+		return nil, req.Context().Err()
+	}
+}
+
+// Shutdown must cancel a page request that is waiting on the API, instead of
+// waiting for the 120s client timeout, and must not queue it for retry.
+func TestFetchPageFromAPICancelsInFlightRequestOnShutdown(t *testing.T) {
+	resetGlobalMemoryStateForTest()
+	t.Cleanup(resetGlobalMemoryStateForTest)
+	retryQueue.mu.Lock()
+	retryQueue.requests = nil
+	retryQueue.mu.Unlock()
+
+	started := make(chan struct{}, 1)
+	client := testOAuthClientWithRoundTripper(blockingRoundTripper(started))
+	rateLimiter := time.NewTicker(time.Millisecond)
+	defer rateLimiter.Stop()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan pageFetchResult, 1)
+	go func() { result <- pricesFeed.fetchPageFromAPI(ctx, client, 1, rateLimiter) }()
+
+	<-started
+	cancel()
+
+	select {
+	case got := <-result:
+		if got != pageFetchCanceled {
+			t.Fatalf("expected pageFetchCanceled, got %v", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("fetch did not return after shutdown")
+	}
+	if retryQueue.size() != 0 {
+		t.Fatalf("expected no retry queued for a canceled fetch, got %d", retryQueue.size())
+	}
+}
+
+func TestRetryPageFromAPICancelsInFlightRequestOnShutdown(t *testing.T) {
+	started := make(chan struct{}, 1)
+	client := testOAuthClientWithRoundTripper(blockingRoundTripper(started))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		pricesFeed.retryPageFromAPI(ctx, client, 1)
+		close(done)
+	}()
+
+	<-started
+	cancel()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("retry did not return after shutdown")
 	}
 }

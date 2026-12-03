@@ -6,6 +6,7 @@ import (
 	"context"
 	"log"
 	"math"
+	"slices"
 	"sync"
 	"time"
 )
@@ -103,6 +104,8 @@ func updateFuelTypesCache() {
 	for fuelType := range fuelTypeSet {
 		fuelTypes = append(fuelTypes, fuelType)
 	}
+	// Sorted so /api/fuel-types returns a stable order (map order is random).
+	slices.Sort(fuelTypes)
 	fuelTypeCount := len(fuelTypes)
 
 	fuelTypesCacheMutex.Lock()

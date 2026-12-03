@@ -80,7 +80,7 @@ func TestRequestTokenScenarios(t *testing.T) {
 		defer srv.Close()
 
 		client := newOAuthClient(srv.URL, "id", "secret", "scope", true)
-		err := client.requestToken(url.Values{"grant_type": {"client_credentials"}})
+		err := client.requestToken(context.Background(), url.Values{"grant_type": {"client_credentials"}})
 		if err == nil || !strings.Contains(err.Error(), "token request failed") {
 			t.Fatalf("expected token request failed error, got %v", err)
 		}
@@ -94,7 +94,7 @@ func TestRequestTokenScenarios(t *testing.T) {
 		defer srv.Close()
 
 		client := newOAuthClient(srv.URL, "id", "secret", "scope", true)
-		err := client.requestToken(url.Values{"grant_type": {"client_credentials"}})
+		err := client.requestToken(context.Background(), url.Values{"grant_type": {"client_credentials"}})
 		if err == nil || !strings.Contains(err.Error(), "under maintenance") {
 			t.Fatalf("expected maintenance error, got %v", err)
 		}
@@ -108,7 +108,7 @@ func TestRequestTokenScenarios(t *testing.T) {
 		defer srv.Close()
 
 		client := newOAuthClient(srv.URL, "id", "secret", "scope", true)
-		err := client.requestToken(url.Values{"grant_type": {"client_credentials"}})
+		err := client.requestToken(context.Background(), url.Values{"grant_type": {"client_credentials"}})
 		if err == nil {
 			t.Fatal("expected json decode error")
 		}
@@ -122,7 +122,7 @@ func TestRequestTokenScenarios(t *testing.T) {
 		defer srv.Close()
 
 		client := newOAuthClient(srv.URL, "id", "secret", "scope", true)
-		err := client.requestToken(url.Values{"grant_type": {"client_credentials"}})
+		err := client.requestToken(context.Background(), url.Values{"grant_type": {"client_credentials"}})
 		if err == nil || !strings.Contains(err.Error(), "token error: denied") {
 			t.Fatalf("expected token error, got %v", err)
 		}
@@ -136,7 +136,7 @@ func TestRequestTokenScenarios(t *testing.T) {
 		defer srv.Close()
 
 		client := newOAuthClient(srv.URL, "id", "secret", "scope", true)
-		err := client.requestToken(url.Values{"grant_type": {"client_credentials"}})
+		err := client.requestToken(context.Background(), url.Values{"grant_type": {"client_credentials"}})
 		if err != nil {
 			t.Fatalf("expected success, got error: %v", err)
 		}
@@ -167,7 +167,7 @@ func TestGetValidTokenRefreshAndFallback(t *testing.T) {
 		client.token = &TokenData{AccessToken: "old", RefreshToken: "r1"}
 		client.expiresAt = time.Now().Add(-1 * time.Minute)
 
-		tok, err := client.getValidToken(false)
+		tok, err := client.getValidToken(context.Background(), false)
 		if err != nil {
 			t.Fatalf("getValidToken returned error: %v", err)
 		}
@@ -199,7 +199,7 @@ func TestGetValidTokenRefreshAndFallback(t *testing.T) {
 		client.token = &TokenData{AccessToken: "old", RefreshToken: "r1"}
 		client.expiresAt = time.Now().Add(-1 * time.Minute)
 
-		tok, err := client.getValidToken(false)
+		tok, err := client.getValidToken(context.Background(), false)
 		if err != nil {
 			t.Fatalf("getValidToken returned error: %v", err)
 		}
@@ -462,7 +462,7 @@ func TestOAuthClientDoReturnsErrorWhenRetryRequestFails(t *testing.T) {
 
 func TestRequestTokenBuildRequestFailure(t *testing.T) {
 	client := newOAuthClient("://bad-url", "id", "secret", "scope", true)
-	err := client.requestToken(url.Values{"grant_type": {"client_credentials"}})
+	err := client.requestToken(context.Background(), url.Values{"grant_type": {"client_credentials"}})
 	if err == nil {
 		t.Fatal("expected error when request URL is invalid")
 	}
@@ -588,7 +588,7 @@ func TestRequestTokenLifetime(t *testing.T) {
 
 			client := newOAuthClient(srv.URL, "id", "secret", "scope", true)
 			before := time.Now()
-			if err := client.fetchToken(); err != nil {
+			if err := client.fetchToken(context.Background()); err != nil {
 				t.Fatalf("fetchToken: %v", err)
 			}
 			if got := client.expiresAt.Sub(before); got < tt.wantLifetime || got > tt.wantLifetime+time.Second {
@@ -613,7 +613,7 @@ func TestShortLivedTokenIsReused(t *testing.T) {
 
 	client := newOAuthClient(srv.URL, "id", "secret", "scope", true)
 	for range 3 {
-		if _, err := client.getValidToken(false); err != nil {
+		if _, err := client.getValidToken(context.Background(), false); err != nil {
 			t.Fatalf("getValidToken: %v", err)
 		}
 	}
@@ -636,8 +636,8 @@ func TestRejectedRefreshTokenIsDiscarded(t *testing.T) {
 	client.token = &TokenData{AccessToken: "old", RefreshToken: "r1"}
 	client.expiresAt = time.Now().Add(-time.Minute)
 
-	_, _ = client.getValidToken(false)
-	_, _ = client.getValidToken(false)
+	_, _ = client.getValidToken(context.Background(), false)
+	_, _ = client.getValidToken(context.Background(), false)
 
 	want := []string{"refresh_token", "client_credentials", "client_credentials"}
 	if strings.Join(grants, ",") != strings.Join(want, ",") {
@@ -724,5 +724,78 @@ func TestBodyPreview(t *testing.T) {
 	}
 	if len(got) > maxLoggedBodyBytes+30 {
 		t.Fatalf("expected the preview to be cut to about %d bytes, got %d", maxLoggedBodyBytes, len(got))
+	}
+}
+
+func TestTokenRequestIsCanceledWithContext(t *testing.T) {
+	started := make(chan struct{}, 1)
+	client := newOAuthClient("https://example.test/token", "id", "secret", "scope", true)
+	client.httpClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		started <- struct{}{}
+		<-req.Context().Done()
+		return nil, req.Context().Err()
+	})}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	errs := make(chan error, 1)
+	go func() {
+		_, err := client.getValidToken(ctx, false)
+		errs <- err
+	}()
+
+	<-started
+	cancel()
+
+	select {
+	case err := <-errs:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("token request did not return after cancel")
+	}
+}
+
+func TestRequestTokenRejectsMissingAccessToken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":{"access_token":"","expires_in":3600}}`))
+	}))
+	defer srv.Close()
+
+	client := newOAuthClient(srv.URL, "id", "secret", "scope", true)
+	client.token = &TokenData{AccessToken: "previous"}
+
+	if err := client.requestToken(context.Background(), url.Values{"grant_type": {"client_credentials"}}); err == nil {
+		t.Fatal("expected an error for a token response without access_token")
+	}
+	if client.token.AccessToken != "previous" {
+		t.Fatalf("expected the previous token to be kept, got %q", client.token.AccessToken)
+	}
+}
+
+// A refresh response without refresh_token means the current one is still
+// valid; it must not be dropped.
+func TestRefreshResponseWithoutRefreshTokenKeepsCurrentOne(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":{"access_token":"new-access","expires_in":3600}}`))
+	}))
+	defer srv.Close()
+
+	client := newOAuthClient(srv.URL, "id", "secret", "scope", true)
+	client.token = &TokenData{AccessToken: "old-access", RefreshToken: "r1"}
+
+	if err := client.refreshToken(context.Background()); err != nil {
+		t.Fatalf("refreshToken: %v", err)
+	}
+	if client.token.AccessToken != "new-access" || client.token.RefreshToken != "r1" {
+		t.Fatalf("expected new access token and kept refresh token r1, got %+v", client.token)
+	}
+
+	// A client credentials token has no refresh token to keep.
+	if err := client.fetchToken(context.Background()); err != nil {
+		t.Fatalf("fetchToken: %v", err)
+	}
+	if client.token.RefreshToken != "" {
+		t.Fatalf("expected no refresh token after client credentials, got %q", client.token.RefreshToken)
 	}
 }

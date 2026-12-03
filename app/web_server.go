@@ -113,15 +113,14 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
+// requestScheme is the scheme the client used: the first X-Forwarded-Proto
+// value from the proxy if it is http or https (anything else is ignored, as
+// it ends up in a redirect URL), otherwise https if the request came over TLS.
 func requestScheme(r *http.Request) string {
-	if forwardedProto := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")); forwardedProto != "" {
-		parts := strings.Split(forwardedProto, ",")
-		if len(parts) > 0 {
-			proto := strings.TrimSpace(parts[0])
-			if proto != "" {
-				return proto
-			}
-		}
+	forwardedProto, _, _ := strings.Cut(r.Header.Get("X-Forwarded-Proto"), ",")
+	switch proto := strings.ToLower(strings.TrimSpace(forwardedProto)); proto {
+	case "http", "https":
+		return proto
 	}
 
 	if r.TLS != nil {

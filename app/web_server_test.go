@@ -493,3 +493,29 @@ func TestWriteJSON(t *testing.T) {
 		t.Fatal("expected write error to be returned")
 	}
 }
+
+// X-Forwarded-Proto ends up in redirect URLs, so only http and https count.
+func TestRequestSchemeIgnoresUnexpectedForwardedProto(t *testing.T) {
+	tests := []struct {
+		header string
+		tls    bool
+		want   string
+	}{
+		{header: "HTTPS", want: "https"},
+		{header: "http, https", want: "http"},
+		{header: "javascript", want: "http"},
+		{header: "javascript", tls: true, want: "https"},
+		{header: "https://evil.example/", want: "http"},
+		{header: "", tls: true, want: "https"},
+	}
+	for _, tt := range tests {
+		req := httptest.NewRequest(http.MethodGet, "http://example.test", nil)
+		req.Header.Set("X-Forwarded-Proto", tt.header)
+		if tt.tls {
+			req.TLS = &tls.ConnectionState{}
+		}
+		if got := requestScheme(req); got != tt.want {
+			t.Errorf("X-Forwarded-Proto %q (tls=%t): got %q, want %q", tt.header, tt.tls, got, tt.want)
+		}
+	}
+}

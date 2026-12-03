@@ -121,7 +121,7 @@ func retryWorker(ctx context.Context, client *OAuthClient, rateLimiter *time.Tic
 		}
 
 		log.Printf("[RETRY] Processing %s page %d (attempt %d)", f.label, req.PageNum, req.AttemptCount)
-		if f.retryPage(client, req.PageNum) {
+		if f.retryPage(ctx, client, req.PageNum) {
 			log.Printf("[RETRY] Successfully processed %s page %d", f.label, req.PageNum)
 			continue
 		}

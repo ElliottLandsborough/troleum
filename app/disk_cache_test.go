@@ -340,7 +340,7 @@ func TestPageFilesDisabled(t *testing.T) {
 	if got := pricesFeed.fetchPageFromAPI(context.Background(), client, 3, rateLimiter); got != pageFetchContinue {
 		t.Fatalf("expected the page to be used from memory, got %v", got)
 	}
-	if !pricesFeed.retryPageFromAPI(client, 4) {
+	if !pricesFeed.retryPageFromAPI(context.Background(), client, 4) {
 		t.Fatal("expected the retry to succeed without saving")
 	}
 	for _, page := range []int{3, 4} {
