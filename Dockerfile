@@ -65,7 +65,7 @@ RUN set -eux; \
     find /app/assets -type f -exec chmod 444 {} \;; \
     find /app/static -type d -exec chmod 555 {} \;; \
     find /app/static -type f -exec chmod 444 {} \;; \
-    chmod 777 /app/json
+    chmod 700 /app/json
 
 # Use a minimal runtime image with a built-in non-root user.
 FROM gcr.io/distroless/static-debian13:nonroot AS runtime
