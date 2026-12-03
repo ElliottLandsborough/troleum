@@ -1,5 +1,5 @@
 # Dev with more debug packages
-#FROM golang:1.26 AS builder
+#FROM golang:1.27 AS builder
 
 # Produce a smaller image for production
 FROM golang:1.27-alpine AS builder
