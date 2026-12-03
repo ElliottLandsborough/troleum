@@ -36,7 +36,7 @@ const (
 	// A cycle ends early after this many skipped pages in a row.
 	maxConsecutiveSkippedPages = 3
 
-	// After this many failed pages in a row (network error, 429, 5xx) the
+	// After this many failed pages in a row (network error, 429, 5xx, 401/403) the
 	// feed pauses before each further page, doubling the pause every time.
 	failuresBeforeBackoff = 3
 
@@ -61,7 +61,13 @@ const (
 	pageFetchFinalPage                         // API said there are no more pages: end the cycle
 	pageFetchSkipPage                          // page unusable and not worth retrying: go to the next page
 	pageFetchCanceled                          // shutdown requested while waiting to fetch
+	pageFetchAuthFailed                        // API rejected our credentials (401/403): not queued for retry, counts as a failure
 )
+
+// isFailure reports whether a result counts towards the failure backoff.
+func (r pageFetchResult) isFailure() bool {
+	return r == pageFetchRetryLater || r == pageFetchAuthFailed
+}
 
 type feed struct {
 	name          string // "stations" or "prices": used in cache file names
@@ -276,7 +282,7 @@ func (f *feed) run(ctx context.Context, client *OAuthClient, rateLimiter *time.T
 		}
 
 		result := f.fetchPage(ctx, client, currentPage, rateLimiter)
-		if result == pageFetchRetryLater {
+		if result.isFailure() {
 			consecutiveFailures++
 		} else {
 			consecutiveFailures = 0
@@ -306,9 +312,20 @@ func (f *feed) run(ctx context.Context, client *OAuthClient, rateLimiter *time.T
 		case pageFetchRetryLater:
 			consecutiveSkippedPages = 0
 			goToNextPage()
+
+		case pageFetchAuthFailed:
+			// Like a skipped page, a few in a row end the cycle; unlike one,
+			// it also counts towards the failure backoff below, so bad
+			// credentials slow the feed down instead of repeating every cycle.
+			consecutiveSkippedPages++
+			if consecutiveSkippedPages >= maxConsecutiveSkippedPages {
+				restartCycle("Ending cycle after %d consecutive rejected page(s) (latest page %d, credentials rejected), duration %v, restarting from page 1", consecutiveSkippedPages, currentPage, time.Since(cycleStartTime))
+			} else {
+				goToNextPage()
+			}
 		}
 
-		if result == pageFetchRetryLater {
+		if result.isFailure() {
 			if delay := f.backoffDelay(consecutiveFailures, f.takeRetryAfter()); delay > 0 {
 				f.logf("%d failed page(s) in a row, backing off for %v before page %d", consecutiveFailures, delay, currentPage)
 				f.mu.Lock()
@@ -422,6 +439,10 @@ func (f *feed) handleErrorStatus(resp *http.Response, pageNum int) pageFetchResu
 		clearCachedPagesAfterTerminalPage(pageNum-1, f.requestType)
 		f.learnMaxPagesFromTerminalPage(pageNum - 1)
 		return pageFetchFinalPage
+
+	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+		f.logf("Credentials rejected (status %d) for page %d, not queuing a retry", resp.StatusCode, pageNum)
+		return pageFetchAuthFailed
 
 	case isRetriableStatusCode(resp.StatusCode):
 		if d := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()); d > 0 {

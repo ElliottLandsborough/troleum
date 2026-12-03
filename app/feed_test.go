@@ -731,3 +731,43 @@ func TestFetchPricesPageDoesNotWrite500DumpFile(t *testing.T) {
 		t.Fatalf("expected not-exist for error dump directory, got: %v", err)
 	}
 }
+
+// Rejected credentials end the cycle like skipped pages, but also count
+// towards the failure backoff and are not queued for retry.
+func TestFeedRunBacksOffOnRejectedCredentials(t *testing.T) {
+	forEachFeed(t, func(t *testing.T, f *feed) {
+		var backoffs []time.Duration
+		f.backoffWait = func(d time.Duration) <-chan time.Time {
+			backoffs = append(backoffs, d)
+			return firedChan()
+		}
+		pages, cooldownWaited := runFeedWithPages(t, f, func(int, func()) pageFetchResult {
+			return pageFetchAuthFailed
+		})
+		if len(pages) != maxConsecutiveSkippedPages {
+			t.Fatalf("expected the cycle to end after %d rejected pages, got pages %v", maxConsecutiveSkippedPages, pages)
+		}
+		if !cooldownWaited {
+			t.Fatal("expected the feed to wait out its cooldown after the cycle ended")
+		}
+		if len(backoffs) != 1 || backoffs[0] != f.failureBackoff {
+			t.Fatalf("expected one backoff of %v after the third rejection, got %v", f.failureBackoff, backoffs)
+		}
+	})
+}
+
+func TestHandleErrorStatusRejectedCredentials(t *testing.T) {
+	originalQueue := retryQueue
+	t.Cleanup(func() { retryQueue = originalQueue })
+	retryQueue = &RetryQueue{}
+
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		resp := &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("denied"))}
+		if got := pricesFeed.handleErrorStatus(resp, 2); got != pageFetchAuthFailed {
+			t.Fatalf("status %d: expected pageFetchAuthFailed, got %v", status, got)
+		}
+	}
+	if retryQueue.size() != 0 {
+		t.Fatalf("expected no retries queued for rejected credentials, got %d", retryQueue.size())
+	}
+}

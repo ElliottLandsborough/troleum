@@ -546,3 +546,109 @@ func TestOAuthClientSendGivesUpWaitingWhenContextCanceled(t *testing.T) {
 		t.Fatalf("expected context.Canceled, got %v", err)
 	}
 }
+
+func TestRequestTokenLifetime(t *testing.T) {
+	tests := []struct {
+		name         string
+		expiresIn    string
+		wantLifetime time.Duration
+		wantWindow   time.Duration
+	}{
+		{"normal token renews 10m early", `,"expires_in":3600`, time.Hour, tokenEarlyRefreshWindow},
+		{"short token renews halfway", `,"expires_in":120`, 2 * time.Minute, time.Minute},
+		{"missing expires_in uses the default", ``, defaultTokenLifetime, tokenEarlyRefreshWindow},
+		{"zero expires_in uses the default", `,"expires_in":0`, defaultTokenLifetime, tokenEarlyRefreshWindow},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(`{"success":true,"data":{"access_token":"tok"` + tt.expiresIn + `}}`))
+			}))
+			defer srv.Close()
+
+			client := newOAuthClient(srv.URL, "id", "secret", "scope", true)
+			before := time.Now()
+			if err := client.fetchToken(); err != nil {
+				t.Fatalf("fetchToken: %v", err)
+			}
+			if got := client.expiresAt.Sub(before); got < tt.wantLifetime || got > tt.wantLifetime+time.Second {
+				t.Fatalf("expected lifetime about %v, got %v", tt.wantLifetime, got)
+			}
+			if client.refreshWindow != tt.wantWindow {
+				t.Fatalf("expected refresh window %v, got %v", tt.wantWindow, client.refreshWindow)
+			}
+		})
+	}
+}
+
+// A short-lived token is still valid for most of its life, so it must be
+// reused rather than renewed before every request.
+func TestShortLivedTokenIsReused(t *testing.T) {
+	tokenRequests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tokenRequests++
+		_, _ = w.Write([]byte(`{"success":true,"data":{"access_token":"tok","expires_in":300}}`))
+	}))
+	defer srv.Close()
+
+	client := newOAuthClient(srv.URL, "id", "secret", "scope", true)
+	for range 3 {
+		if _, err := client.getValidToken(false); err != nil {
+			t.Fatalf("getValidToken: %v", err)
+		}
+	}
+	if tokenRequests != 1 {
+		t.Fatalf("expected 1 token request for a 5 minute token, got %d", tokenRequests)
+	}
+}
+
+func TestRejectedRefreshTokenIsDiscarded(t *testing.T) {
+	grants := []string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		grants = append(grants, r.Form.Get("grant_type"))
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte("invalid_grant"))
+	}))
+	defer srv.Close()
+
+	client := newOAuthClient(srv.URL, "id", "secret", "scope", true)
+	client.token = &TokenData{AccessToken: "old", RefreshToken: "r1"}
+	client.expiresAt = time.Now().Add(-time.Minute)
+
+	_, _ = client.getValidToken(false)
+	_, _ = client.getValidToken(false)
+
+	want := []string{"refresh_token", "client_credentials", "client_credentials"}
+	if strings.Join(grants, ",") != strings.Join(want, ",") {
+		t.Fatalf("expected grants %v (refresh token tried once, then discarded), got %v", want, grants)
+	}
+}
+
+func TestOAuthClientDoDoesNotRefreshTokenOn403(t *testing.T) {
+	tokenRequests, resourceHits := 0, 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			tokenRequests++
+			_, _ = w.Write([]byte(`{"success":true,"data":{"access_token":"tok","expires_in":3600}}`))
+			return
+		}
+		resourceHits++
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+
+	client := newOAuthClient(srv.URL+"/token", "id", "secret", "scope", true)
+	client.token = &TokenData{AccessToken: "tok"}
+	client.expiresAt = time.Now().Add(time.Hour)
+
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/resource", nil)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("Do: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden || resourceHits != 1 || tokenRequests != 0 {
+		t.Fatalf("expected a single 403 with no token refresh, got status %d, %d resource hit(s), %d token request(s)", resp.StatusCode, resourceHits, tokenRequests)
+	}
+}

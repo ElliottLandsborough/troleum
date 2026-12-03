@@ -183,7 +183,8 @@ func TestLoopScenarios_PricesCycleIsAlwaysBounded(t *testing.T) {
 		}, int64(defaultMaxPagesPerCycle)},
 		{"500 empty body on every page", func(int) (*http.Response, error) { return httpResp(500, ""), nil }, int64(defaultMaxPagesPerCycle)},
 		{"429 on every page", func(int) (*http.Response, error) { return httpResp(429, ""), nil }, int64(defaultMaxPagesPerCycle)},
-		{"403 on every page", func(int) (*http.Response, error) { return httpResp(403, ""), nil }, 6}, // 3 pages x (request + 1 auth retry)
+		{"403 on every page", func(int) (*http.Response, error) { return httpResp(403, ""), nil }, 3}, // 3 rejected pages end the cycle; 403 is not retried with a new token
+		{"401 on every page", func(int) (*http.Response, error) { return httpResp(401, ""), nil }, 6}, // 3 pages x (request + 1 retry with a new token)
 		{"network error on every request (ISP down)", func(int) (*http.Response, error) {
 			return nil, errors.New("dial tcp: connect: network is unreachable")
 		}, int64(defaultMaxPagesPerCycle)},
@@ -276,10 +277,10 @@ func TestLoopScenarios_RetryAfterIsHonoured(t *testing.T) {
 	}
 }
 
-// A token response whose expires_in is missing/0/short means the cached token
-// is never reused: every API call first hits the token endpoint (those calls
-// are NOT rate-limited by the ticker).
-func TestLoopScenarios_TokenWithoutExpiryRefetchesEveryRequest(t *testing.T) {
+// A token response without expires_in is assumed to last
+// defaultTokenLifetime, so the token is reused instead of being fetched again
+// before every API call.
+func TestLoopScenarios_TokenWithoutExpiryIsReused(t *testing.T) {
 	api := &fakeGovAPI{
 		tokenBody: `{"success":true,"data":{"access_token":"t"}}`, // no expires_in
 		respond: func(p int) (*http.Response, error) {
@@ -294,10 +295,8 @@ func TestLoopScenarios_TokenWithoutExpiryRefetchesEveryRequest(t *testing.T) {
 	if res.timedOut {
 		t.Fatal("loop did not finish")
 	}
-	if res.tokenRequests < res.apiRequests {
-		t.Logf("token reused (good)")
-	} else {
-		t.Logf("NOTE: token endpoint hit %d times for %d API requests (token never cached)", res.tokenRequests, res.apiRequests)
+	if res.tokenRequests != 1 {
+		t.Fatalf("expected the token to be fetched once and reused (default lifetime %v), got %d token requests for %d API requests", defaultTokenLifetime, res.tokenRequests, res.apiRequests)
 	}
 }
 

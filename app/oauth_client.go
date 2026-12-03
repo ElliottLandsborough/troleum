@@ -37,7 +37,10 @@ type OAuthClient struct {
 
 	token     *TokenData
 	expiresAt time.Time
-	mu        sync.Mutex
+	// refreshWindow is how long before expiresAt the token is renewed. Zero
+	// means tokenEarlyRefreshWindow.
+	refreshWindow time.Duration
+	mu            sync.Mutex
 
 	statsMu            sync.Mutex
 	statsStartedAt     time.Time
@@ -59,7 +62,14 @@ type OAuthClient struct {
 	requestSlotOnce sync.Once
 }
 
+// A token is renewed this long before it expires, or halfway through its
+// lifetime if that is sooner (so a short-lived token is not renewed on every
+// request).
 const tokenEarlyRefreshWindow = 10 * time.Minute
+
+// defaultTokenLifetime is assumed when the token response has no usable
+// expires_in. If the token stops working sooner, the 401 path renews it.
+const defaultTokenLifetime = time.Hour
 
 // govAPIRateLimitPerMinute is the Fuel Finder live API limit per client. The
 // API also allows only one concurrent request per client (see send).
@@ -261,11 +271,13 @@ func (c *OAuthClient) Do(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 
-	if resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
+	// Only 401 means the token was not accepted. 403 means the client is not
+	// allowed, which a new token will not fix.
+	if resp.StatusCode != http.StatusUnauthorized {
 		return resp, nil
 	}
 
-	log.Printf("[AUTH] Received %d for %s %s, forcing token refresh and retrying once", resp.StatusCode, req.Method, req.URL.String())
+	log.Printf("[AUTH] Received 401 for %s %s, forcing token refresh and retrying once", req.Method, req.URL.String())
 	resp.Body.Close()
 
 	refreshedToken, refreshErr := c.getValidToken(true)
@@ -326,7 +338,11 @@ func (c *OAuthClient) getValidToken(forceRefresh bool) (string, error) {
 	defer c.mu.Unlock()
 
 	// If token exists and is not close to expiring, reuse it
-	if !forceRefresh && c.token != nil && time.Now().Before(c.expiresAt.Add(-tokenEarlyRefreshWindow)) {
+	window := c.refreshWindow
+	if window <= 0 {
+		window = tokenEarlyRefreshWindow
+	}
+	if !forceRefresh && c.token != nil && time.Now().Before(c.expiresAt.Add(-window)) {
 		log.Printf("[AUTH] Reusing cached access token (expires in %v)", time.Until(c.expiresAt).Round(time.Second))
 		return c.token.AccessToken, nil
 	}
@@ -341,7 +357,10 @@ func (c *OAuthClient) getValidToken(forceRefresh bool) (string, error) {
 			log.Printf("[AUTH] Refresh token flow succeeded")
 			return c.token.AccessToken, nil
 		}
-		log.Printf("[AUTH] Refresh token flow failed, falling back to client credentials flow")
+		// Forget the rejected refresh token so later renewals go straight to
+		// client credentials instead of failing here first every time.
+		c.token.RefreshToken = ""
+		log.Printf("[AUTH] Refresh token flow failed, discarding refresh token and falling back to client credentials flow")
 	}
 
 	// Fallback to client credentials flow
@@ -426,7 +445,13 @@ func (c *OAuthClient) requestToken(form url.Values) error {
 	}
 
 	c.token = &envelope.Data
-	c.expiresAt = time.Now().Add(time.Duration(c.token.ExpiresIn) * time.Second)
+	lifetime := time.Duration(c.token.ExpiresIn) * time.Second
+	if lifetime <= 0 {
+		log.Printf("[AUTH] Token response has no usable expires_in (%d), assuming %v", c.token.ExpiresIn, defaultTokenLifetime)
+		lifetime = defaultTokenLifetime
+	}
+	c.expiresAt = time.Now().Add(lifetime)
+	c.refreshWindow = min(tokenEarlyRefreshWindow, lifetime/2)
 	log.Printf("[AUTH] Token updated (grant_type=%s, expires in %v, has_refresh_token=%t)", grantType, time.Until(c.expiresAt).Round(time.Second), c.token.RefreshToken != "")
 
 	return nil
