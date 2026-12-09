@@ -4,8 +4,7 @@
 # with --version, the page must be serving that asset version (so the
 # deploy that built it is the one running).
 #
-# Used after each deploy (make verify-remote) and on a schedule by
-# .github/workflows/health.yml. Needs curl and python3.
+# Used after each deploy (make verify-remote). Needs curl and python3.
 #
 # Usage: scripts/check_site.sh [--url URL] [--version ASSET_VERSION] [--timeout SECONDS]
 set -euo pipefail

@@ -145,10 +145,6 @@ The container runs read-only as a non-root user, with a 96 MB memory limit, `GOM
 - `make remote-logs` follows the production logs.
 - `make verify-remote` checks the live site is up and healthy.
 
-### Monitoring
-
-`.github/workflows/health.yml` runs `scripts/check_site.sh` every 15 minutes. It fails if https://troleum.org or `/api/stats` does not load, health is not `ok`, or no stations or prices are loaded, retrying for 4 minutes first so a deploy in progress does not count. GitHub emails a failed scheduled run to whoever last changed its schedule. It also pauses schedules after 60 days without activity in the repository; re-enable it from the Actions tab if that happens. It can be run by hand from the Actions tab too.
-
 ### Caching
 
 - `index.html` is revalidated on every visit (`no-cache`), so a deploy shows up straight away.
@@ -174,4 +170,4 @@ Cloudflare's Browser Cache TTL should be set to "Respect Existing Headers" so it
 - `Dockerfile`, `Makefile`: image build, local runs and deploys
 - `load_env.sh`: exports `.env` into your shell for `go run`
 - `scripts/freshen_page_files.py`: moves the saved prices in `json/` to recent times (`make run-local-data`)
-- `scripts/check_site.sh`: checks the live site is up and healthy (after deploys, and every 15 minutes in GitHub Actions)
+- `scripts/check_site.sh`: checks the live site is up and healthy (`make verify-remote`, run after each deploy)
