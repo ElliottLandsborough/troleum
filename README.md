@@ -134,7 +134,7 @@ make deploy-to-production
 This runs the Go tests, then:
 
 1. Builds the production image for `linux/amd64` (with `GOAMD64=v3`), stamping a new asset version into `index.html`.
-2. Copies the image and `.env.prod` (as `.env`, mode 600) to `deploy@golf4deploy:~/troleum`.
+2. Copies the image and `.env.prod` (as `.env`, mode 600) to `deploy@SERVERNAME-deploy:~/troleum`.
 3. Stops the systemd user service (`container-troleum_app.service`), loads the image and replaces the `troleum_app` container with Podman, then sets the service up again so it restarts the container if it stops.
 4. Deletes the image tar locally and on the host.
 5. Waits up to 4 minutes for https://troleum.org to serve the new asset version with a healthy `/api/stats`, and fails the deploy if it does not (`make verify-remote`).

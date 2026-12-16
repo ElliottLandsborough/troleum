@@ -20,7 +20,7 @@ MEMORY_RUN_ARGS = --memory=$(MEMORY_LIMIT) --memory-swap=$(MEMORY_LIMIT) -e GOME
 
 REMOTE_IMAGE_NAME ?= troleum-app:runtime
 REMOTE_IMAGE_TAR ?= troleum_runtime.tar
-REMOTE_HOST ?= golf4deploy
+REMOTE_HOST ?= tango-delta-001-deploy
 REMOTE_SSH_USER ?= deploy
 REMOTE_CONN ?= $(REMOTE_SSH_USER)@$(REMOTE_HOST)
 REMOTE_PLATFORM ?= linux/amd64
